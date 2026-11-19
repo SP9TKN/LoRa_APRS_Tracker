@@ -21,6 +21,15 @@
 #include "configuration.h"
 #include "web_utils.h"
 #include "display.h"
+#include "lora_utils.h"
+#include "gps_utils.h"
+#include "keyboard_utils.h"
+#include "board_pinout.h"
+
+extern LoraType     *currentLoRaType;
+extern bool         gpsIsActive;
+extern uint8_t      loraIndex;
+extern bool         disableGPS;
 
 extern      Configuration       Config;
 extern      logging::Logger     logger;
@@ -41,11 +50,47 @@ namespace WIFI_Utils {
 
     void checkIfWiFiAP() {
         if (Config.wifiAP.active || Config.beacons[0].callsign == "NOCALL-7"){
-            displayShow(" LoRa APRS", "    ** WEB-CONF **","", "WiFiAP:LoRaTracker-AP", "IP    :   192.168.4.1","");
+            if (Config.wifiAP.active) {             // 15.11 (uzytkownik): tryb WWW z menu (3x kulka) jednorazowo -
+                Config.wifiAP.active = false;       // restart albo wylaczenie zasilania wraca do zwyklego trackera
+                Config.writeFile();                 // (wczesniej wyjscie tylko przez Zapisz albo 2 min bez klienta)
+                #if !defined(HAS_AXP192) && !defined(HAS_AXP2101)
+                    disableGPS = Config.disableGPS; // POWER_Utils::setup wylaczyl GPS przez flage AP - w WWW GPS ma dzialac
+                #endif                              // (Wyslij beacon teraz)
+            }
+            #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)    // 16.11 (uzytkownik): wyjscie bez wylaczania
+                displayShow(" LoRa APRS", "  ** KONFIG. WWW **","", "WiFiAP:LoRaTracker-AP", "IP    :   192.168.4.1","Klawisz/kulka = wyjscie");
+            #else
+                displayShow(" LoRa APRS", "  ** KONFIG. WWW **","", "WiFiAP:LoRaTracker-AP", "IP    :   192.168.4.1","");
+            #endif
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "WebConfiguration Started!");
             startAutoAP();
             WEB_Utils::setup();
+            GPS_Utils::setup();             // 14.11: w trybie WWW tez GPS i odbior LoRa (beacon ze strony, lista pakietow)
+            currentLoRaType = &Config.loraTypes[loraIndex];     // jak w setup() przed LoRa_Utils::setup()
+            LoRa_Utils::setup();
+            #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+                pinMode(BUTTON_PIN, INPUT_PULLUP);      // klik kulki (przed BUTTON_Utils::setup)
+                const uint32_t apStartMs = millis();
+                uint32_t apKeyMs = 0;
+            #endif
             while (true) {
+                #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+                    // 16.11 (uzytkownik: "wylaczenie konfiguracji www ap, jesli blednie w nia wszedlem"): klawisz albo klik
+                    // kulki (po 3 s od startu - nie ten z wejscia) = restart do zwyklego trackera; flaga WWW juz skasowana.
+                    if (Config.beacons[0].callsign != "NOCALL-7" && millis() - apStartMs > 3000 && millis() - apKeyMs >= 50) {
+                        apKeyMs = millis();
+                        if (KEYBOARD_Utils::anyKeyRaw() || digitalRead(BUTTON_PIN) == LOW) {
+                            logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "WebConfiguration: wyjscie klawiszem");
+                            displayShow("", "", "  WYLACZAM WiFi AP", 1000);
+                            WiFi.softAPdisconnect(true);
+                            ESP.restart();
+                        }
+                    }
+                #endif
+                if (gpsIsActive) GPS_Utils::getData();
+                ReceivedLoRaPacket rx = LoRa_Utils::receivePacket();
+                if (rx.text.length() > 3) WEB_Utils::addReceivedPacket(rx.text.substring(3), rx.rssi, rx.snr);
+                WEB_Utils::serviceBeacon();
                 if (WiFi.softAPgetStationNum() > 0) {
                     noClientsTime = 0;
                 } else {
@@ -53,7 +98,7 @@ namespace WIFI_Utils {
                         noClientsTime = millis();
                     } else if ((millis() - noClientsTime) > 2 * 60 * 1000) {
                         logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "WebConfiguration Stopped!");
-                        displayShow("", "", "  STOPPING WiFi AP", 2000);
+                        displayShow("", "", "  WYLACZAM WiFi AP", 2000);
                         #ifdef RPC_MicroTracker
                             digitalWrite(15, HIGH);    // Led WiFI
                         #endif

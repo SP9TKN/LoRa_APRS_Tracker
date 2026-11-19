@@ -17,6 +17,7 @@
  */
 
 #include <Arduino.h>
+#include <Wire.h>
 #include "configuration.h"
 #include "battery_utils.h"
 #include "board_pinout.h"
@@ -61,7 +62,15 @@ namespace BATTERY_Utils {
     }
 
     float readBatteryVoltage() {
-        #if defined(HAS_AXP192) || defined(HAS_AXP2101)
+        #if defined(HAS_BQ27220)
+            Wire.beginTransmission(BQ27220_ADDRESS);    // T-Deck Pro: miernik BQ27220, Voltage() = 0x08 [mV]
+            Wire.write(0x08);
+            if (Wire.endTransmission(false) != 0) return 0.0;
+            if (Wire.requestFrom((uint8_t)BQ27220_ADDRESS, (uint8_t)2) != 2) return 0.0;
+            uint16_t milliVolts = Wire.read();
+            milliVolts |= (uint16_t)Wire.read() << 8;
+            return milliVolts / 1000.0;
+        #elif defined(HAS_AXP192) || defined(HAS_AXP2101)
             return (PMU.getBattVoltage() / 1000.0);
         #else
             #ifdef BATTERY_PIN
@@ -131,7 +140,7 @@ namespace BATTERY_Utils {
                 POWER_Utils::handleChargingLed();
                 batteryMeasurmentTime = millis();
             }
-        #elif defined(BATTERY_PIN)
+        #elif defined(BATTERY_PIN) || defined(HAS_BQ27220)
             if (batteryMeasurmentTime == 0 || (millis() - batteryMeasurmentTime) > 30 * 1000){ //At least 30 seconds have to pass between measurements
                 #ifdef ADC_CTRL
                     switch(measuringState){
@@ -155,7 +164,7 @@ namespace BATTERY_Utils {
                                 measuringState = 1;
 
                                 if (batteryVoltage.toFloat() < (Config.battery.sleepVoltage - 0.1) * BATTERY_CELLS) {
-                                    displayShow("!BATTERY!", "", "LOW BATTERY VOLTAGE!",5000);
+                                    displayShow("!BATERIA!", "", "NISKIE NAPIECIE BAT.!",5000);
                                     POWER_Utils::shutdown();
                                 }
                             }

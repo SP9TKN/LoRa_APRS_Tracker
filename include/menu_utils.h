@@ -28,6 +28,7 @@ namespace MENU_Utils {
     const String checkProcessActive(const bool process);
     const String screenBrightnessAsString(const uint8_t bright);
     void  showOnScreen();
+    int   wlnkRowCount();               // Winlink: liczba wierszy czytnika
 
 }
 

@@ -165,6 +165,11 @@ bool Configuration::readFile() {
             bcn.smartBeaconSetting      = BeaconsArray[i]["smartBeaconSetting"] | 0;
             bcn.gpsEcoMode              = BeaconsArray[i]["gpsEcoMode"] | false;
             bcn.profileLabel            = BeaconsArray[i]["profileLabel"] | "";
+            // 14.11: strona WWW zapisywala puste pola jako tekst "undefined" (tracker nadawal status ">undefined")
+            if (bcn.comment == "undefined")      bcn.comment = "";
+            if (bcn.status == "undefined")       bcn.status = "";
+            if (bcn.profileLabel == "undefined") bcn.profileLabel = "";
+            if (bcn.micE == "undefined")         bcn.micE = "";
             beacons.push_back(bcn);
         }
 
@@ -414,14 +419,30 @@ void Configuration::setDefaultValues() {
     Serial.println("New Data Created... All is Written!");
 }
 
+void Configuration::finishFsSetup() {  // 16.11: z poczatku setup() - zadania FreeRTOS juz dzialaja
+    if (!fsPending) return;
+    Serial.println("SPIFFS: formatowanie (pusty albo uszkodzony)...");
+    if (!SPIFFS.begin(true)) {
+        Serial.println("SPIFFS Format Failed");
+        return;
+    }
+    fsPending = false;
+    Serial.println("SPIFFS sformatowany, konfiguracja domyslna");
+    setDefaultValues();
+    writeFile();
+    delay(500);
+    ESP.restart();
+}
+
 Configuration::Configuration() {
     if (!SPIFFS.begin(false)) {
-        Serial.println("SPIFFS Mount Failed, formatting...");
-
-        if (!SPIFFS.begin(true)) {
-            Serial.println("SPIFFS Format Failed");
-            return;
-        }
+        // 16.11: SPIFFS pusty (caly obraz od 0x0, wyczyszczony T-Deck): SPIFFS.begin(true) formatuje, a format()
+        // wola disableCore0WDT() - w konstruktorze obiektu globalnego (przed startem zadan) asercja
+        // xTaskGetIdleTaskHandleForCPU i petla restartow. Formatowanie w finishFsSetup() z setup().
+        Serial.println("SPIFFS Mount Failed, formatting in setup()");
+        fsPending = true;
+        setDefaultValues();
+        return;
     }
     Serial.println("SPIFFS Ready");
 

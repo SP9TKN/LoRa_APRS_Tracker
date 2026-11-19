@@ -1,0 +1,6 @@
+{
+    "name": "sstv",
+    "version": "0.1.0",
+    "description": "SSTV receive DSP (PicoSSTV, Jonathan P Dawson, MIT) via trail-mate core_sstv (vicliu624)",
+    "build": {"includeDir": "include", "srcDir": "src"}
+}

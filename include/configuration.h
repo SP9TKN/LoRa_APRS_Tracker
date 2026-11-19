@@ -147,6 +147,8 @@ public:
     void setDefaultValues();
     bool writeFile();
     Configuration();
+    void finishFsSetup();           // 16.11: pusty/uszkodzony SPIFFS - formatowanie z setup() (nie w konstruktorze)
+    bool fsPending = false;
 
 private:
     bool readFile();

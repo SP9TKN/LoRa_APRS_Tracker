@@ -1,0 +1,20 @@
+{
+    "name": "rtl433",
+    "version": "0.6.3-tdeck",
+    "description": "Silnik dekoderow rtl_433 z rtl_433_ESP (NorthernMan54, GPL-3.0) bez czesci radiowej - T-Deck Plus, OOK z RSSI SX1262",
+    "license": "GPL-3.0",
+    "frameworks": "arduino",
+    "platforms": [
+        "espressif32"
+    ],
+    "build": {
+        "flags": [
+            "-DRTL433_OOK_ONLY",
+            "-Wno-unused-variable",
+            "-Wno-unused-function",
+            "-Wno-maybe-uninitialized"
+        ],
+        "includeDir": "include",
+        "srcDir": "src"
+    }
+}

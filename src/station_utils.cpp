@@ -132,6 +132,7 @@ namespace STATION_Utils {
             if (nearbyStations[a].callsign == callsign) {
                 callsignInNearStations  = true;
                 nearbyStations[a].lastTime = millis();        // update listened millis()
+                nearbyStations[a].course   = int(course);     // 14.11: kierunek tez aktualny (CA2RXU zostawial pierwszy)
                 if (nearbyStations[a].distance != distance) { // update distance if needed
                     nearbyStations[a].distance    = distance;
                     shouldSortbyDistance        = true;
@@ -309,7 +310,7 @@ namespace STATION_Utils {
                 case 1: loraIndex = 0; break;
                 case 2:
                     #ifdef HAS_TFT
-                        screenBrightness = 255;
+                        screenBrightness = 70;      // domyslnie "Low" (SP9TKN 11.11), bylo 255 = Max
                     #else
                         screenBrightness = 1;
                     #endif

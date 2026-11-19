@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 
-<html lang="en" data-bs-theme="dark">
+<html lang="pl" data-bs-theme="dark">
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>LoRa Tracker Software &minus; Ricardo Guzman CA2RXU</title>
+        <title>Konfiguracja LoRa APRS Tracker &minus; Ricardo Guzman CA2RXU</title>
         <link rel="stylesheet" href="/bootstrap.css" />
         <link rel="stylesheet" href="/style.css" />
         <link rel="icon" href="/favicon.png" type="image/x-icon">
@@ -58,26 +58,28 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
 </style>
 </head>
     <body>
-        <input type="file" accept="text/json,.json" style="display: none" />
+        <input type="file" accept=".json,application/json,text/plain" style="position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0" />
         <form autocomplete="off" action="/configuration.json" method="POST">
 <div class="app-topbar d-flex align-items-center px-3 sticky-top">
-  <span class="brand">CA2RXU Firmware --&gt; LoRa APRS Tracker</span>
+  <span class="brand">Oprogramowanie CA2RXU --&gt; LoRa APRS Tracker</span>
   <div class="ms-auto d-flex align-items-center gap-2">
-    <button class="btn btn-sm btn-icon" type="button" id="themeToggle" title="Toggle light/dark"></button>
-    <button class="btn btn-sm btn-save" type="submit">Save</button>
+    <a class="btn btn-sm btn-save" href="/slad.kml" download style="text-decoration:none" title="Przejechana trasa GPS (bez punktów nadań LoRa) - plik KML do Google Earth / Map Google">Ślad GPS (KML)</a>
+    <a class="btn btn-sm btn-save" href="/sstv" style="text-decoration:none" title="Obrazy do nadania SSTV (zapis na karcie microSD albo w pamieci T-Decka)">SSTV - obrazy</a>
+    <button class="btn btn-sm btn-icon" type="button" id="themeToggle" title="Motyw: jasny / ciemny / nocny"></button>
+    <button class="btn btn-sm btn-save" type="submit">Zapisz</button>
   </div>
 </div>
 <div class="app-shell">
   <aside class="app-sidebar">
-    <div class="nav-group-label">Configuration</div>
-<button class="side-link active" type="button" data-target="sec-beaconing"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path d="M15.964.686a.5.5 0 0 0-.65-.65L.767 5.855H.766l-.452.18a.5.5 0 0 0-.082.887l.41.26.001.002 4.995 3.178 3.178 4.995.002.002.26.41a.5.5 0 0 0 .886-.083zm-1.833 1.89L6.637 10.07l-.215-.338a.5.5 0 0 0-.154-.154l-.338-.215 7.494-7.494 1.178-.471z"/></svg></span><span class="label">Beaconing</span></button>
-<button class="side-link" type="button" data-target="sec-station"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-person-circle" viewBox="0 0 16 16" > <path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0" /> <path fill-rule="evenodd" d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-7a7 7 0 0 0-5.468 11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1" /> </svg></span><span class="label">Station</span></button>
+    <div class="nav-group-label">Konfiguracja</div>
+<button class="side-link active" type="button" data-target="sec-beaconing"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path d="M15.964.686a.5.5 0 0 0-.65-.65L.767 5.855H.766l-.452.18a.5.5 0 0 0-.082.887l.41.26.001.002 4.995 3.178 3.178 4.995.002.002.26.41a.5.5 0 0 0 .886-.083zm-1.833 1.89L6.637 10.07l-.215-.338a.5.5 0 0 0-.154-.154l-.338-.215 7.494-7.494 1.178-.471z"/></svg></span><span class="label">Beacony</span></button>
+<button class="side-link" type="button" data-target="sec-station"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-person-circle" viewBox="0 0 16 16" > <path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0" /> <path fill-rule="evenodd" d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-7a7 7 0 0 0-5.468 11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1" /> </svg></span><span class="label">Stacja</span></button>
 <button class="side-link" type="button" data-target="sec-lora"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-broadcast" viewBox="0 0 16 16" > <path d="M3.05 3.05a7 7 0 0 0 0 9.9.5.5 0 0 1-.707.707 8 8 0 0 1 0-11.314.5.5 0 0 1 .707.707m2.122 2.122a4 4 0 0 0 0 5.656.5.5 0 1 1-.708.708 5 5 0 0 1 0-7.072.5.5 0 0 1 .708.708m5.656-.708a.5.5 0 0 1 .708 0 5 5 0 0 1 0 7.072.5.5 0 1 1-.708-.708 4 4 0 0 0 0-5.656.5.5 0 0 1 0-.708m2.122-2.12a.5.5 0 0 1 .707 0 8 8 0 0 1 0 11.313.5.5 0 0 1-.707-.707 7 7 0 0 0 0-9.9.5.5 0 0 1 0-.707zM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0" /> </svg></span><span class="label">LoRa</span></button>
-<button class="side-link" type="button" data-target="sec-connectivity"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-router-fill" viewBox="0 0 16 16" > <path d="M5.525 3.025a3.5 3.5 0 0 1 4.95 0 .5.5 0 1 0 .707-.707 4.5 4.5 0 0 0-6.364 0 .5.5 0 0 0 .707.707" /> <path d="M6.94 4.44a1.5 1.5 0 0 1 2.12 0 .5.5 0 0 0 .708-.708 2.5 2.5 0 0 0-3.536 0 .5.5 0 0 0 .707.707Z" /> <path d="M2.974 2.342a.5.5 0 1 0-.948.316L3.806 8H1.5A1.5 1.5 0 0 0 0 9.5v2A1.5 1.5 0 0 0 1.5 13H2a.5.5 0 0 0 .5.5h2A.5.5 0 0 0 5 13h6a.5.5 0 0 0 .5.5h2a.5.5 0 0 0 .5-.5h.5a1.5 1.5 0 0 0 1.5-1.5v-2A1.5 1.5 0 0 0 14.5 8h-2.306l1.78-5.342a.5.5 0 1 0-.948-.316L11.14 8H4.86zM2.5 11a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1m4.5-.5a.5.5 0 1 1 1 0 .5.5 0 0 1-1 0m2.5.5a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1m1.5-.5a.5.5 0 1 1 1 0 .5.5 0 0 1-1 0m2 0a.5.5 0 1 1 1 0 .5.5 0 0 1-1 0" /> <path d="M8.5 5.5a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0" /> </svg></span><span class="label">Connectivity</span></button>
-<button class="side-link" type="button" data-target="sec-hardware"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-tv-fill" viewBox="0 0 16 16" > <path d="M2.5 13.5A.5.5 0 0 1 3 13h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5M2 2h12s2 0 2 2v6s0 2-2 2H2s-2 0-2-2V4s0-2 2-2" /> </svg></span><span class="label">Hardware</span></button>
-<button class="side-link" type="button" data-target="sec-telemetry"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M6 2a.5.5 0 0 1 .47.33L10 12.036l1.53-4.208A.5.5 0 0 1 12 7.5h3.5a.5.5 0 0 1 0 1h-3.15l-1.88 5.17a.5.5 0 0 1-.94 0L6 3.964 4.47 8.171A.5.5 0 0 1 4 8.5H.5a.5.5 0 0 1 0-1h3.15l1.88-5.17A.5.5 0 0 1 6 2"/></svg></span><span class="label">Telemetry</span></button>
-<button class="side-link" type="button" data-target="sec-administration"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.464 1.464 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.464 1.464 0 0 1-2.105-.872zM8 10.93a2.929 2.929 0 1 1 0-5.86 2.929 2.929 0 0 1 0 5.858z"/></svg></span><span class="label">Administration</span></button>
-<button class="side-link" type="button" data-target="sec-about"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16m.93-9.412-1 4.705c-.07.34.029.533.304.533.194 0 .487-.07.686-.246l-.088.416c-.287.346-.92.598-1.465.598-.703 0-1.002-.422-.808-1.319l.738-3.468c.064-.293.006-.399-.287-.47l-.451-.081.082-.381 2.29-.287zM8 5.5a1 1 0 1 1 0-2 1 1 0 0 1 0 2"/></svg></span><span class="label">About / Info</span></button>
+<button class="side-link" type="button" data-target="sec-connectivity"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-router-fill" viewBox="0 0 16 16" > <path d="M5.525 3.025a3.5 3.5 0 0 1 4.95 0 .5.5 0 1 0 .707-.707 4.5 4.5 0 0 0-6.364 0 .5.5 0 0 0 .707.707" /> <path d="M6.94 4.44a1.5 1.5 0 0 1 2.12 0 .5.5 0 0 0 .708-.708 2.5 2.5 0 0 0-3.536 0 .5.5 0 0 0 .707.707Z" /> <path d="M2.974 2.342a.5.5 0 1 0-.948.316L3.806 8H1.5A1.5 1.5 0 0 0 0 9.5v2A1.5 1.5 0 0 0 1.5 13H2a.5.5 0 0 0 .5.5h2A.5.5 0 0 0 5 13h6a.5.5 0 0 0 .5.5h2a.5.5 0 0 0 .5-.5h.5a1.5 1.5 0 0 0 1.5-1.5v-2A1.5 1.5 0 0 0 14.5 8h-2.306l1.78-5.342a.5.5 0 1 0-.948-.316L11.14 8H4.86zM2.5 11a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1m4.5-.5a.5.5 0 1 1 1 0 .5.5 0 0 1-1 0m2.5.5a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1m1.5-.5a.5.5 0 1 1 1 0 .5.5 0 0 1-1 0m2 0a.5.5 0 1 1 1 0 .5.5 0 0 1-1 0" /> <path d="M8.5 5.5a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0" /> </svg></span><span class="label">Łączność</span></button>
+<button class="side-link" type="button" data-target="sec-hardware"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="bi bi-tv-fill" viewBox="0 0 16 16" > <path d="M2.5 13.5A.5.5 0 0 1 3 13h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5M2 2h12s2 0 2 2v6s0 2-2 2H2s-2 0-2-2V4s0-2 2-2" /> </svg></span><span class="label">Sprzęt</span></button>
+<button class="side-link" type="button" data-target="sec-telemetry"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M6 2a.5.5 0 0 1 .47.33L10 12.036l1.53-4.208A.5.5 0 0 1 12 7.5h3.5a.5.5 0 0 1 0 1h-3.15l-1.88 5.17a.5.5 0 0 1-.94 0L6 3.964 4.47 8.171A.5.5 0 0 1 4 8.5H.5a.5.5 0 0 1 0-1h3.15l1.88-5.17A.5.5 0 0 1 6 2"/></svg></span><span class="label">Telemetria</span></button>
+<button class="side-link" type="button" data-target="sec-administration"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.464 1.464 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.464 1.464 0 0 1-2.105-.872zM8 10.93a2.929 2.929 0 1 1 0-5.86 2.929 2.929 0 0 1 0 5.858z"/></svg></span><span class="label">Administracja</span></button>
+<button class="side-link" type="button" data-target="sec-about"><span class="side-ico"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16"><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16m.93-9.412-1 4.705c-.07.34.029.533.304.533.194 0 .487-.07.686-.246l-.088.416c-.287.346-.92.598-1.465.598-.703 0-1.002-.422-.808-1.319l.738-3.468c.064-.293.006-.399-.287-.47l-.451-.081.082-.381 2.29-.287zM8 5.5a1 1 0 1 1 0-2 1 1 0 0 1 0 2"/></svg></span><span class="label">O programie</span></button>
   </aside>
   <main class="app-main">
     <div id="configuration">
@@ -97,13 +99,13 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M3.05 3.05a7 7 0 0 0 0 9.9.5.5 0 0 1-.707.707 8 8 0 0 1 0-11.314.5.5 0 0 1 .707.707m2.122 2.122a4 4 0 0 0 0 5.656.5.5 0 1 1-.708.708 5 5 0 0 1 0-7.072.5.5 0 0 1 .708.708m5.656-.708a.5.5 0 0 1 .708 0 5 5 0 0 1 0 7.072.5.5 0 1 1-.708-.708 4 4 0 0 0 0-5.656.5.5 0 0 1 0-.708m2.122-2.12a.5.5 0 0 1 .707 0 8 8 0 0 1 0 11.313.5.5 0 0 1-.707-.707 7 7 0 0 0 0-9.9.5.5 0 0 1 0-.707zM6 8a2 2 0 1 1 2.5 1.937V15.5a.5.5 0 0 1-1 0V9.937A2 2 0 0 1 6 8"
                                         />
                                     </svg>
-                                    Beacons
+                                    Profile (znaki)
                                 </h5>
-                                <small>Add your personal configuration for each Callsign of Tracker Station.</small>
+                                <small>Osobne ustawienia dla każdego znaku stacji. W trackerze przełączasz je: Konfiguracja -&gt; Zmień znak.</small>
                             </div>
                             <div 
                                 id="beacon-settings" 
-                                class="list-beacon col-9">
+                                class="list-beacon col-12 col-lg-9">
                             </div>
                         </div>
 
@@ -111,9 +113,9 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                             <div class="col-lg-3 col-sm-12">
                                 <h5>
                                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16"><path d="M15.964.686a.5.5 0 0 0-.65-.65L.767 5.855H.766l-.452.18a.5.5 0 0 0-.082.887l.41.26.001.002 4.995 3.178 3.178 4.995.002.002.26.41a.5.5 0 0 0 .886-.083zm-1.833 1.89L6.637 10.07l-.215-.338a.5.5 0 0 0-.154-.154l-.338-.215 7.494-7.494 1.178-.471z"/></svg>
-                                    Beaconing
+                                    Wysyłanie beaconów
                                 </h5>
-                                <small>Path and timing used to send the GPS beacons.</small>
+                                <small>Ścieżka i odstępy czasu beaconów z pozycją GPS.</small>
                             </div>
                             <div class="col-lg-9 col-sm-12">
                                 <div class="row">
@@ -121,7 +123,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="path"
                                             class="form-label"
-                                            >Path</label
+                                            >Ścieżka (PATH)</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -137,7 +139,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="sendCommentAfterXBeacons"
                                             class="form-label"
-                                            >Send Comment After X Beacons</label
+                                            >Komentarz co ile beaconów</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -152,7 +154,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 min="0"
                                             />
                                             <span class="input-group-text"
-                                                >GPS Beacons</span
+                                                >beaconów</span
                                             >
                                         </div>
                                     </div>
@@ -162,7 +164,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="nonSmartBeaconRate"
                                             class="form-label"
-                                            >Fixed Beacon Rate</label
+                                            >Stały odstęp (bez Smart Beacon)</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -177,7 +179,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 min="5"
                                             />
                                             <span class="input-group-text"
-                                                >minutes</span
+                                                >min</span
                                             >
                                         </div>
                                     </div>
@@ -185,7 +187,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="standingUpdateTime"
                                             class="form-label"
-                                            >Standing Update Time</label
+                                            >Beacon na postoju co</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -200,7 +202,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 min="15"
                                             />
                                             <span class="input-group-text"
-                                                >minutes</span
+                                                >min</span
                                             >
                                         </div>
                                     </div>
@@ -224,9 +226,9 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M2.5 13.5A.5.5 0 0 1 3 13h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5M2 2h12s2 0 2 2v6s0 2-2 2H2s-2 0-2-2V4s0-2 2-2"
                                         />
                                     </svg>
-                                    Station Config
+                                    Ustawienia stacji
                                 </h5>
-                                <small>Additional station configuration.</small>
+                                <small>Dodatkowe ustawienia stacji.</small>
                             </div>
                             <div class="col-lg-9 col-sm-12">
                                 <div class="row">
@@ -234,7 +236,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="email"
                                             class="form-label"
-                                            >Email<small> (to send GPS position)</small> </label
+                                            >E-mail<small> (do wysyłania pozycji GPS e-mailem)</small> </label
                                         >
                                         <div class="input-group">
                                             <input
@@ -250,7 +252,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="rememberStationTime"
                                             class="form-label"
-                                            >Remember Station Time</label
+                                            >Pamiętaj stacje w pobliżu przez</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -264,7 +266,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 min="15"
                                             />
                                             <span class="input-group-text"
-                                                >minutes</span
+                                                >min</span
                                             >
                                         </div>
                                     </div>
@@ -281,7 +283,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="sendAltitude"
                                                 class="form-label"
-                                                >Send Encoded Altitude<small> (Instead of Encoded Velocity+Course)</small></label
+                                                >Wysyłaj wysokość<small> (zamiast prędkości i kursu w kodowanej pozycji)</small></label
                                             >
                                         </div>
                                     </div>
@@ -296,7 +298,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="disableGPS"
                                                 class="form-label"
-                                                >Disable GPS<small> (For non moving Stations/TNC)</small></label
+                                                >Wyłącz GPS<small> (stacja stała / TNC)</small></label
                                             >
                                         </div>
                                     </div>
@@ -311,7 +313,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="simplifiedTrackerMode"
                                                 class="form-label"
-                                                >Simplified Tracker Mode<small> (Disables Buttons + Menu and only sends GPS Beacon)</small></label
+                                                >Uproszczony tryb trackera<small> (bez przycisków i menu, tylko beacony GPS)</small></label
                                             >
                                         </div>  
                                     </div>                                    
@@ -346,7 +348,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     Winlink
                                 </h5>
                                 <small
-                                    >Add your password to access Winlink.</small
+                                    >Hasło do Winlinka.</small
                                 >
                             </div>
                             <div class="col-lg-9 col-sm-12">
@@ -354,7 +356,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     <label 
                                         for="winlink.password" 
                                         class="form-label"
-                                        >Password</label>
+                                        >Hasło</label>
                                     <input
                                         type="password"
                                         name="winlink.password"
@@ -374,9 +376,9 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="bi bi-broadcast" viewBox="0 0 16 16" > <path d="M3.05 3.05a7 7 0 0 0 0 9.9.5.5 0 0 1-.707.707 8 8 0 0 1 0-11.314.5.5 0 0 1 .707.707m2.122 2.122a4 4 0 0 0 0 5.656.5.5 0 1 1-.708.708 5 5 0 0 1 0-7.072.5.5 0 0 1 .708.708m5.656-.708a.5.5 0 0 1 .708 0 5 5 0 0 1 0 7.072.5.5 0 1 1-.708-.708 4 4 0 0 0 0-5.656.5.5 0 0 1 0-.708m2.122-2.12a.5.5 0 0 1 .707 0 8 8 0 0 1 0 11.313.5.5 0 0 1-.707-.707 7 7 0 0 0 0-9.9.5.5 0 0 1 0-.707zM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0" /> </svg>
                                     LoRa
                                 </h5>
-                                <small>Remember to match your boards posible Frequencies, SF, CR4.<br>Power: SX127X Max 20dBm / SX126X Max 22dBm.</small>
+                                <small>Częstotliwość, SF i CR4 ustaw zgodnie z możliwościami swojej płytki.<br>Moc: SX127X maks. 20 dBm / SX126X maks. 22 dBm.</small>
                             </div>
-                            <div class="col-9">
+                            <div class="col-12 col-lg-9">
                                 <div
                                     id="lora-settings"
                                     class="list-lora">
@@ -391,7 +393,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     <label
                                         for="cadActive"
                                         class="form-label"
-                                        >Channel Activity Detection (CAD)<small> (Listen before transmitting to avoid collisions)</small></label
+                                        >Wykrywanie zajętości kanału (CAD)<small> (nasłuch przed nadaniem, żeby uniknąć kolizji)</small></label
                                     >
                                 </div>
                             </div>
@@ -416,7 +418,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     Bluetooth
                                 </h5>
                                 <small
-                                    >BT Classic or BLE Configuration.</small
+                                    >Ustawienia BT Classic albo BLE.</small
                                 >
                             </div>
                             <div class="col-lg-9 col-sm-12">
@@ -432,7 +434,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="bluetooth.active"
                                                 class="form-label"
-                                                >Enable Bluetooth</label
+                                                >Włącz Bluetooth</label
                                             >
                                         </div>
                                     </div>
@@ -440,7 +442,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label 
                                             for="bluetooth.deviceName" 
                                             class="form-label"
-                                            >Bluetooth Device Name</label>
+                                            >Nazwa urządzenia Bluetooth</label>
                                         <input
                                             name="bluetooth.deviceName"
                                             id="bluetooth.deviceName"
@@ -456,7 +458,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="bluetooth.useBLE"
                                             class="form-label"
-                                            >Bluetooth Type</label
+                                            >Rodzaj Bluetooth</label
                                         >
                                         <select
                                             name="bluetooth.useBLE"
@@ -466,13 +468,13 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <option value="1">BLE</option>
                                             <option value="0">BT Classic</option>
                                         </select>
-                                        <small>BT Classic is only available on boards that support it, otherwise BLE is always used.</small>
+                                        <small>BT Classic działa tylko na płytkach, które go mają – na pozostałych zawsze jest BLE (T-Deck: tylko BLE).</small>
                                     </div>
                                     <div class="col-6">
                                         <label
                                             for="bluetooth.useKISS"
                                             class="form-label"
-                                            >Protocol</label
+                                            >Protokół</label
                                         >
                                         <select
                                             name="bluetooth.useKISS"
@@ -514,7 +516,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     WiFi AP
                                 </h5>
                                 <small
-                                    >Add your password to access WiFi AP.</small
+                                    >Hasło sieci WiFi trackera (LoRaTracker-AP).</small
                                 >
                             </div>
                             <div class="col-lg-9 col-sm-12">
@@ -522,7 +524,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                     <label 
                                         for="wifiAP.password" 
                                         class="form-label"
-                                        >Password</label>
+                                        >Hasło</label>
                                     <input
                                         type="password"
                                         name="wifiAP.password"
@@ -551,9 +553,9 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M2.5 13.5A.5.5 0 0 1 3 13h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5M2 2h12s2 0 2 2v6s0 2-2 2H2s-2 0-2-2V4s0-2 2-2"
                                         />
                                     </svg>
-                                    Display
+                                    Wyświetlacz
                                 </h5>
-                                <small>Screen configuration.</small>
+                                <small>Ustawienia ekranu.</small>
                             </div>
                             <div class="col-lg-9 col-sm-12">
                                 <div class="row">
@@ -568,7 +570,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="display.ecoMode"
                                                 class="form-label"
-                                                >Enable Display EcoMode</label
+                                                >Tryb ECO wyświetlacza</label
                                             >
                                         </div>
                                     </div>
@@ -583,7 +585,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="display.turn180"
                                                 class="form-label"
-                                                >Turn 180º</label
+                                                >Obrót o 180º</label
                                             >
                                         </div>
                                     </div>
@@ -593,7 +595,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="display.timeout"
                                             class="form-label"
-                                            >Display Timeout (for EcoMode)</label
+                                            >Wygaszanie ekranu po (tryb ECO)</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -604,7 +606,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 class="form-control"
                                             />
                                             <span class="input-group-text"
-                                                >seconds</span
+                                                >s</span
                                             >
                                         </div>
                                     </div>
@@ -619,7 +621,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="display.showSymbol"
                                                 class="form-label"
-                                                >Show Symbol Drawing on Screen</label
+                                                >Rysuj symbol APRS na ekranie</label
                                             >
                                         </div>
                                     </div>
@@ -651,10 +653,10 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M2 12.161V13c0 1.007.875 1.755 1.904 2.223C4.978 15.711 6.427 16 8 16s3.022-.289 4.096-.777C13.125 14.755 14 14.007 14 13v-.839c-.457.432-1.004.751-1.49.972-1.232.56-2.828.867-4.51.867s-3.278-.307-4.51-.867c-.486-.22-1.033-.54-1.49-.972"
                                         />
                                     </svg>
-                                    Battery
+                                    Bateria
                                 </h5>
                                 <small
-                                    >BATTERY Information on GPS Beacon Configuration</small
+                                    >Informacja o baterii w beaconie GPS.</small
                                 >
                             </div>
                             <div class="col-lg-9 col-sm-12">
@@ -670,7 +672,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="battery.sendVoltage"
                                                 class="form-label"
-                                                >Send Voltage in GPS Beacon</label
+                                                >Wysyłaj napięcie w beaconie GPS</label
                                             >
                                         </div>
                                     </div>
@@ -685,7 +687,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="battery.voltageAsTelemetry"
                                                 class="form-label"
-                                                >Send as Encoded Telemetry</label
+                                                >Jako kodowana telemetria</label
                                             >
                                         </div>
                                     </div>
@@ -702,7 +704,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="battery.sendVoltageAlways"
                                                 class="form-label"
-                                                >Force Sending Voltage Info on every GPS Beacon</label
+                                                >Napięcie w każdym beaconie GPS</label
                                             >
                                         </div>
                                     </div>
@@ -719,7 +721,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="battery.monitorVoltage"
                                                 class="form-label"
-                                                >Monitor Battery Voltage and power-off/sleep if low</label
+                                                >Pilnuj napięcia baterii i wyłącz / uśpij przy niskim</label
                                             >
                                         </div>
                                     </div>
@@ -727,7 +729,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="battery.sleepVoltage"
                                             class="form-label"
-                                            >Voltage power-off/sleep<small> (per cell, T-Beam 1W has 2 cells)</small></label
+                                            >Napięcie wyłączenia / uśpienia<small> (na ogniwo; T-Beam 1W ma 2 ogniwa)</small></label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -741,7 +743,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 max="3.7"
                                             />
                                             <span class="input-group-text"
-                                                >Volts</span
+                                                >V</span
                                             >
                                         </div>
                                     </div>
@@ -767,8 +769,9 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M.88 8C-2.427 1.68 4.41-2 7.823 1.143q.09.083.176.171a3 3 0 0 1 .176-.17C11.59-2 18.426 1.68 15.12 8h-2.783l-1.874-4.686a.5.5 0 0 0-.945.049L7.921 8.956 6.464 5.314a.5.5 0 0 0-.88-.091L3.732 8z"
                                         />
                                     </svg>
-                                    Notifications
+                                    Powiadomienia
                                 </h5>
+                                        <small>T-Deck: dźwięki idą przez głośnik (piny brzęczyka nie mają znaczenia; dźwięki włączysz też w trackerze: Konfiguracja -&gt; Dźwięk). Diody i latarka na pinach są na T-Decku wyłączone – ich piny zajmują radio, kulka i mikrofon (latarka jest na ekranie).</small>
                             </div>
                             <div class="col-lg-9 col-sm-12">
                                 <div class="row">
@@ -783,7 +786,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.ledTx"
                                                 class="form-label"
-                                                >Tx Led Active</label
+                                                >Dioda nadawania (Tx)</label
                                             >
                                         </div>
                                     </div>
@@ -798,7 +801,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.ledMessage"
                                                 class="form-label"
-                                                >Messsage Rx Led Active</label
+                                                >Dioda odebranej wiadomości</label
                                             >
                                         </div>
                                     </div>
@@ -808,7 +811,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="notification.ledTxPin"
                                             class="form-label"
-                                            >Pin used for Tx Led</label
+                                            >Pin diody nadawania</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -819,7 +822,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 value="13"
                                             />
                                             <span class="input-group-text"
-                                                >Pin</span
+                                                >pin</span
                                             >
                                         </div>
                                     </div>                                    
@@ -827,7 +830,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="notification.ledMessagePin"
                                             class="form-label"
-                                            >Pin used for Message Rx Led</label
+                                            >Pin diody wiadomości</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -838,7 +841,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 value="2"
                                             />
                                             <span class="input-group-text"
-                                                >Pin</span
+                                                >pin</span
                                             >
                                         </div>
                                     </div>                                    
@@ -855,7 +858,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.buzzerActive"
                                                 class="form-label"
-                                                >Buzzer Active</label
+                                                >Brzęczyk (dźwięki)</label
                                             >
                                         </div>
                                     </div>
@@ -870,7 +873,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.ledFlashlight"
                                                 class="form-label"
-                                                >Flashlight Pin Active</label
+                                                >Latarka na pinie</label
                                             >
                                         </div>
                                     </div>
@@ -880,7 +883,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="notification.buzzerPinTone"
                                             class="form-label"
-                                            >Buzzer Tone Pin</label
+                                            >Pin tonu brzęczyka</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -891,7 +894,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 value="33"
                                             />
                                             <span class="input-group-text"
-                                                >Pin</span
+                                                >pin</span
                                             >
                                         </div>
                                     </div>
@@ -899,7 +902,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="notification.ledFlashlightPin"
                                             class="form-label"
-                                            >Pin used for Flashlight Pin</label
+                                            >Pin latarki</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -910,7 +913,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 value="14"
                                             />
                                             <span class="input-group-text"
-                                                >Pin</span
+                                                >pin</span
                                             >
                                         </div>
                                     </div>
@@ -918,7 +921,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label 
                                             for="notification.buzzerPinVcc" 
                                             class="form-label"
-                                            >Buzzer Vcc Pin</label>
+                                            >Pin zasilania brzęczyka (Vcc)</label>
                                         <div class="input-group">
                                             <input
                                                 type="number"
@@ -927,7 +930,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 class="form-control"
                                                 value="25"
                                             />
-                                            <span class="input-group-text">Pin</span>
+                                            <span class="input-group-text">pin</span>
                                         </div>
                                     </div>
                                     
@@ -944,7 +947,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.bootUpBeep"
                                                 class="form-label"
-                                                >Boot Up Beep</label
+                                                >Dźwięk przy starcie</label
                                             >
                                         </div>
                                     </div>
@@ -959,7 +962,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.txBeep"
                                                 class="form-label"
-                                                >Tx Beep</label
+                                                >Dźwięk przy nadaniu</label
                                             >
                                         </div>
                                     </div>
@@ -974,7 +977,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.messageRxBeep"
                                                 class="form-label"
-                                                >Message Rx Beep</label
+                                                >Dźwięk przy wiadomości</label
                                             >
                                         </div>
                                     </div>
@@ -989,7 +992,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.stationBeep"
                                                 class="form-label"
-                                                >Station Rx Beep</label
+                                                >Dźwięk przy nowej stacji</label
                                             >
                                         </div>
                                     </div>
@@ -1004,7 +1007,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.lowBatteryBeep"
                                                 class="form-label"
-                                                >Low Battery Beep</label
+                                                >Dźwięk przy słabej baterii</label
                                             >
                                         </div>
                                     </div>
@@ -1019,7 +1022,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="notification.shutDownBeep"
                                                 class="form-label"
-                                                >Shutdown Beep</label
+                                                >Dźwięk przy wyłączeniu</label
                                             >
                                         </div>
                                     </div>
@@ -1045,10 +1048,10 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M.88 8C-2.427 1.68 4.41-2 7.823 1.143q.09.083.176.171a3 3 0 0 1 .176-.17C11.59-2 18.426 1.68 15.12 8h-2.783l-1.874-4.686a.5.5 0 0 0-.945.049L7.921 8.956 6.464 5.314a.5.5 0 0 0-.88-.091L3.732 8z"
                                         />
                                     </svg>
-                                    PTT Trigger
+                                    Sterowanie PTT
                                 </h5>
                             </div>
-                            <div class="col-9 mt-2">
+                            <div class="col-12 col-lg-9 mt-2">
                                 <div class="row">
                                     <div class="col-6">
                                         <div class="form-check form-switch">
@@ -1061,7 +1064,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="ptt.active"
                                                 class="form-label"
-                                                >Enable PTT Trigger</label
+                                                >Włącz sterowanie PTT</label
                                             >
                                         </div>
                                     </div>
@@ -1076,7 +1079,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="ptt.reverse"
                                                 class="form-label"
-                                                >PTT in Reverse Mode</label
+                                                >PTT odwrócone</label
                                             >
                                         </div>
                                     </div>
@@ -1086,7 +1089,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="ptt.preDelay"
                                             class="form-label"
-                                            >Time to enable trigger before Tx</label
+                                            >Włączenie PTT przed nadaniem</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -1101,7 +1104,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 max="2000"
                                             />
                                             <span class="input-group-text"
-                                                >miliseconds</span
+                                                >ms</span
                                             >
                                         </div>
                                     </div>
@@ -1109,7 +1112,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="ptt.postDelay"
                                             class="form-label"
-                                            >Time to disable trigger after Tx</label
+                                            >Wyłączenie PTT po nadaniu</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -1124,7 +1127,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 max="2000"
                                             />
                                             <span class="input-group-text"
-                                                >miliseconds</span
+                                                >ms</span
                                             >
                                         </div>
                                     </div>
@@ -1134,7 +1137,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                         <label
                                             for="ptt.io_pin"
                                             class="form-label"
-                                            >Pin used for external Amp trigger</label
+                                            >Pin sterujący zewnętrznym wzmacniaczem</label
                                         >                                    
                                         <div class="input-group">
                                             <input
@@ -1145,7 +1148,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 value="4"
                                             />
                                             <span class="input-group-text"
-                                                >Pin</span
+                                                >pin</span
                                             >
                                         </div>
                                     </div>
@@ -1169,11 +1172,11 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             d="M3.05 3.05a7 7 0 0 0 0 9.9.5.5 0 0 1-.707.707 8 8 0 0 1 0-11.314.5.5 0 0 1 .707.707m2.122 2.122a4 4 0 0 0 0 5.656.5.5 0 1 1-.708.708 5 5 0 0 1 0-7.072.5.5 0 0 1 .708.708m5.656-.708a.5.5 0 0 1 .708 0 5 5 0 0 1 0 7.072.5.5 0 1 1-.708-.708 4 4 0 0 0 0-5.656.5.5 0 0 1 0-.708m2.122-2.12a.5.5 0 0 1 .707 0 8 8 0 0 1 0 11.313.5.5 0 0 1-.707-.707 7 7 0 0 0 0-9.9.5.5 0 0 1 0-.707zM6 8a2 2 0 1 1 2.5 1.937V15.5a.5.5 0 0 1-1 0V9.937A2 2 0 0 1 6 8"
                                         />
                                     </svg>
-                                    Telemetry
+                                    Telemetria
                                 </h5>
-                                <small>Telemetry data to be available on Screen, as Telemetry APRS Packet or as APRS Wx Packet</small>
+                                <small>Dane z czujnika: na ekranie, jako pakiet telemetrii APRS albo pakiet pogodowy APRS (Wx).</small>
                             </div>
-                            <div class="col-9 mt-2">
+                            <div class="col-12 col-lg-9 mt-2">
                                 <div class="row">
                                     <div class="col-12">
                                         <div class="form-check form-switch">
@@ -1186,9 +1189,9 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="telemetry.active"
                                                 class="form-label"
-                                                >Activate Sensor
+                                                >Włącz czujnik
                                                 <small
-                                                    >(Requires BME280/BMP280/BME680/SHTC3 sensor)</small
+                                                    >(wymaga czujnika BME280/BMP280/BME680/SHTC3)</small
                                                 ></label
                                             >
                                         </div>
@@ -1204,13 +1207,13 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                             <label
                                                 for="telemetry.sendTelemetry"
                                                 class="form-label"
-                                                >Send Telemetry via LoRa APRS
+                                                >Wysyłaj telemetrię przez LoRa APRS
                                             </label>
                                         </div>
                                     </div>
                                     <div class="col-6">
                                         <label for="telemetry.temperatureCorrection" class="form-label"
-                                            >Temperature Correction</label
+                                            >Korekta temperatury</label
                                         >
                                         <div class="input-group">
                                             <input
@@ -1224,7 +1227,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                                                 max="5"
                                             />
                                             <span class="input-group-text"
-                                                >Celsius</span
+                                                >°C</span
                                             >
                                         </div>
                                     </div>                                    
@@ -1237,13 +1240,19 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                             <div class="col-lg-3 col-sm-12">
                                 <h5>
                                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16"><path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/><path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z"/></svg>
-                                    Backup
+                                    Kopia zapasowa
                                 </h5>
-                                <small>Download the current configuration as a JSON file, or restore a previous one.</small>
+                                <small>Pobierz bieżącą konfigurację jako plik JSON albo przywróć wcześniejszą.</small>
                             </div>
                             <div class="col-lg-9 col-sm-12">
-                                <button type="button" class="btn btn-outline-secondary me-2" id="backup">Download</button>
-                                <button type="button" class="btn btn-outline-secondary" id="restore">Restore</button>
+                                <button type="button" class="btn btn-outline-secondary me-2" id="backup">Pobierz</button>
+                                <button type="button" class="btn btn-outline-secondary" id="restore">Przywróć</button>
+                                <div class="mt-3">
+                                    <small class="text-muted">Jeśli przyciski nic nie robią (np. w okienku logowania do WiFi w telefonie), skopiuj albo wklej konfigurację tutaj:</small>
+                                    <textarea class="form-control form-control-sm mt-1" id="backup-text" rows="4" spellcheck="false" autocomplete="off"></textarea>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary mt-2 me-2" id="backup-show">Pokaż bieżącą</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="restore-text">Przywróć z tekstu</button>
+                                </div>
                             </div>
                         </div>
 
@@ -1251,12 +1260,30 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                             <div class="col-lg-3 col-sm-12">
                                 <h5>
                                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16"><path d="M7.5 1v7h1V1z"/><path d="M3 8.812a5 5 0 0 1 2.578-4.375l-.485-.874A6 6 0 1 0 11 3.616l-.501.865A5 5 0 1 1 3 8.812"/></svg>
-                                    Reboot
+                                    Restart
                                 </h5>
-                                <small>Restart the Tracker.</small>
+                                <small>Ponowne uruchomienie trackera.</small>
                             </div>
                             <div class="col-lg-9 col-sm-12">
-                                <button type="button" class="btn btn-outline-danger" id="reboot">Reboot Device</button>
+                                <button type="button" class="btn btn-outline-danger" id="reboot">Uruchom ponownie</button>
+                            </div>
+                        </div>
+                        <div class="row my-5 d-flex align-items-top">
+                            <div class="col-lg-3 col-sm-12">
+                                <h5>Beacon</h5>
+                                <small>Wyślij teraz beacon z pozycją (potrzebny fix GPS).</small>
+                            </div>
+                            <div class="col-lg-9 col-sm-12">
+                                <button type="button" class="btn btn-outline-primary" id="send-beacon">Wyślij beacon teraz</button>
+                            </div>
+                        </div>
+                        <div class="row my-5 d-flex align-items-top">
+                            <div class="col-lg-3 col-sm-12">
+                                <h5>Odebrane pakiety</h5>
+                                <small>Pakiety LoRa odebrane przy otwartej konfiguracji WWW (najnowsze u góry, odświeżanie co 5 s).</small>
+                            </div>
+                            <div class="col-lg-9 col-sm-12">
+                                <div id="rx-packets" class="small font-monospace" style="max-height:320px;overflow:auto">Brak pakietów</div>
                             </div>
                         </div>
 </section>
@@ -1285,12 +1312,12 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
                         >:
                         <a
                             href="https://github.com/richonguzman/LoRa_APRS_Tracker"
-                            >LoRa APRS Tracker Firmware</a
+                            >oprogramowanie LoRa APRS Tracker</a
                         >.
                     </p>
                     
                     <p class="mt-4 small">
-                        Support this project<br />
+                        Wesprzyj projekt CA2RXU<br />
                         <a
                             href="https://github.com/sponsors/richonguzman"
                             target="_blank"
@@ -1316,12 +1343,12 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
             <div class="modal-dialog">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title">Saving settings</h5>
+                        <h5 class="modal-title">Zapisywanie ustawień</h5>
                     </div>
                     <div class="modal-body">
-                        Settings will be saved and Tracker will reboot
+                        Ustawienia zostaną zapisane, a tracker uruchomi się ponownie
                     </div>
-                    <div class="modal-footer">Stopping WiFiAP...</div>
+                    <div class="modal-footer">Wyłączam WiFi AP...</div>
                 </div>
             </div>
         </div>
@@ -1335,22 +1362,22 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
             <div class="modal-dialog">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title">Settings</h5>
+                        <h5 class="modal-title">Ustawienia</h5>
                         <button
                             type="button"
                             class="btn-close"
                             data-bs-dismiss="modal"
-                            aria-label="Close"
+                            aria-label="Zamknij"
                         ></button>
                     </div>
-                    <div class="modal-body">Settings saved!</div>
+                    <div class="modal-body">Ustawienia zapisane!</div>
                     <div class="modal-footer">
                         <button
                             type="button"
                             class="btn btn-secondary"
                             data-bs-dismiss="modal"
                         >
-                            Close
+                            Zamknij
                         </button>
                     </div>
                 </div>
@@ -1359,8 +1386,8 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
         <div class="position-fixed bottom-0 end-0 p-3" style="z-index: 11">
             <div id="toast" class="toast hide" role="alert" aria-live="assertive" aria-atomic="true">
                 <div class="toast-header">
-                    <strong class="me-auto">System Message</strong>
-                    <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+                    <strong class="me-auto">Komunikat</strong>
+                    <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Zamknij"></button>
                 </div>
                 <div class="toast-body text-center"></div>
             </div>
@@ -1386,7 +1413,7 @@ body{background:var(--msh-bg);color:var(--msh-text);font-family:"Inter",system-u
     });
   });
   var bi=document.getElementById("buildInfo");
-  if(bi){var h=bi.innerHTML; if(/Version date/i.test(h)){h=h.replace(/(<br\s*\/?>)[\s\S]*?(?=Version date)/i,"$1");bi.innerHTML="Board / Environment = "+h;}}
+  if(bi){var h=bi.innerHTML; if(/Data wersji/i.test(h)){h=h.replace(/(<br\s*\/?>)[\s\S]*?(?=Data wersji)/i,"$1");bi.innerHTML="Płytka / środowisko = "+h;}}
 })();
 </script>
     </body>

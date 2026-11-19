@@ -22,6 +22,7 @@
 #include "notification_utils.h"
 #include "custom_characters.h"
 #include "station_utils.h"
+#include "keyboard_utils.h"
 #include "configuration.h"
 #include "battery_utils.h"
 #include "board_pinout.h"
@@ -32,6 +33,20 @@
 #include "wx_utils.h"
 #include "display.h"
 #include "utils.h"
+#include "aprs_comment.h"
+#include "info_screen.h"
+#ifdef HAS_GPSINFO
+    #include "gpsinfo_utils.h"         // 16.11: liczba satelitow ze wszystkich systemow
+#endif           // 14.11: strony INFO (klawisz I)
+#ifdef HAS_TOUCHSCREEN
+    #include "touch_utils.h"
+#endif
+
+#if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
+    #define MENU5(x) (x)                    // 14.11: T-Deck - bez wiersza podpowiedzi, piata pozycja menu
+#else
+    #define MENU5(x) lastLine
+#endif
 
 
 extern int                  menuDisplay;
@@ -43,6 +58,9 @@ extern std::vector<String>  loadedWLNKMails;
 extern int                  messagesIterator;
 extern uint8_t              loraIndex;
 extern uint32_t             menuTime;
+#ifdef HAS_TOUCHSCREEN
+    extern bool             touchCalibActive;       // display.cpp (14.11)
+#endif
 extern bool                 symbolAvailable;
 extern bool                 keyDetected;
 extern bool                 keyboardConnected;
@@ -56,6 +74,10 @@ extern bool                 displayEcoMode;
 extern bool                 screenBrightness;
 extern bool                 disableGPS;
 extern bool                 showHumanHeading;
+#if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+extern float                mainCourseDeg;      // 15.11: strzalka kursu na ekranie glownym (display.cpp)
+extern String               mainCourseRow;
+#endif
 extern APRSPacket           lastReceivedPacket;
 
 extern uint8_t              winlinkStatus;
@@ -73,6 +95,7 @@ extern bool                 gpsIsActive;
 
 String      freqChangeWarning;
 uint8_t     lowBatteryPercent       = 21;
+uint32_t    popupUntilMs            = 0;    // 14.11: okienko (np. odebrana wiadomosc) bez blokowania petli - ekran menu czeka
 
 #if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
     String topHeader1   = "";
@@ -85,6 +108,14 @@ uint8_t     lowBatteryPercent       = 21;
 
 namespace MENU_Utils {
 
+    static int satsShown() {                    // 16.11 (uzytkownik): prawdziwa liczba satelitow (GGA ucina do 12)
+        #ifdef HAS_GPSINFO
+            return GPSINFO_Utils::satsUsed();
+        #else
+            return (int)gps.satellites.value();
+        #endif
+    }
+
     const String checkBTType() {
         if (Config.bluetooth.useBLE) {
             return "BLE";
@@ -95,10 +126,29 @@ namespace MENU_Utils {
 
     const String checkProcessActive(const bool process) {
         if (process) {
-            return "ON";
+            return "WL";
         } else {
-            return "OFF";
+            return "WYL";
         }
+    }
+
+    const String kbdLightAsString() {           // podswietlenie klawiatury T-Decka (11.11)
+        #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+            const char* n[4] = {"Wyl", "Mala", "Sred", "Max"};
+            return n[KEYBOARD_Utils::keyboardLightLevel() & 3];
+        #else
+            return "-";
+        #endif
+    }
+
+    const String kbdTimerAsString() {           // czas podswietlenia od ostatniego klawisza
+        #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+            const char* n[5] = {"1s", "3s", "5s", "10s", "Zawsze"};
+            uint8_t i = KEYBOARD_Utils::keyboardLightTimer();
+            return n[i > 4 ? 4 : i];
+        #else
+            return "-";
+        #endif
     }
 
     const String screenBrightnessAsString(const uint8_t bright) {
@@ -106,19 +156,56 @@ namespace MENU_Utils {
             if (bright == 255) {
                 return "Max";
             } else if (bright == 70) {
-                return "Low";
+                return "Mala";
             } else {
-                return "Mid";
+                return "Sred";
             }
         #else
             if (bright == 255) {
                 return "Max";
             } else if (bright == 1) {
-                return "Low";
+                return "Mala";
             } else {
-                return "Mid";
+                return "Sred";
             }
         #endif
+    }
+
+    // 14.11 (uzytkownik): dekoder pakietow - wiersze po 22 znaki pod naglowkiem (6 miesci sie nad przyciskami).
+    // Tekst dzielony na granicy slow; wiersze 5 i 6 w jednej linii displayShow (zawija dokladnie co 22 znaki).
+    void wrapRows(const String& text, String rows[], int& n, int maxRows) {
+        String line;
+        int i = 0, len = text.length();
+        while (i < len && n < maxRows) {
+            int sp = text.indexOf(' ', i);
+            if (sp < 0) sp = len;
+            String word = text.substring(i, sp);
+            i = sp + 1;
+            if (!word.length()) continue;
+            if (line.length() && line.length() + 1 + word.length() > 22) {
+                rows[n++] = line;
+                line = "";
+                if (n >= maxRows) return;
+            }
+            while (word.length() > 22) {
+                rows[n++] = word.substring(0, 22);
+                word = word.substring(22);
+                if (n >= maxRows) return;
+            }
+            if (line.length()) line += ' ';
+            line += word;
+        }
+        if (line.length() && n < maxRows) rows[n++] = line;
+    }
+
+    void showRows(const String& header, String rows[], int n) {
+        String l[5];
+        for (int k = 0; k < 5 && k < n; k++) l[k] = rows[k].substring(0, 22);
+        if (n > 5) {
+            while (l[4].length() < 22) l[4] += ' ';
+            l[4] += rows[5].substring(0, 22);
+        }
+        displayShow(header, l[0], l[1], l[2], l[3], l[4]);
     }
 
     String padForDisplay(const String& text) {      // left-aligned, 9 chars wide (callsign column on screen)
@@ -127,25 +214,56 @@ namespace MENU_Utils {
         return String(buffer);
     }
 
+    // Winlink (14.11): wszystkie zapisane linie maili zawiniete do szerokosci ekranu - czytnik z przewijaniem
+    void wlnkRows(std::vector<String>& rows) {
+        rows.clear();
+        for (const String& line : loadedWLNKMails) {
+            String t = line;
+            t.trim();
+            while (t.length() > 22) {           // zawijanie po spacjach, bez spacji twarde ciecie
+                int cut = t.lastIndexOf(' ', 22);
+                if (cut <= 0) cut = 22;
+                rows.push_back(t.substring(0, cut));
+                t = t.substring(cut);
+                t.trim();
+            }
+            rows.push_back(t);
+        }
+    }
+
+    int wlnkRowCount() {
+        std::vector<String> rows;
+        wlnkRows(rows);
+        return rows.size();
+    }
+
     void showOnScreen() {
+        if ((int32_t)(popupUntilMs - millis()) > 0) return;     // okienko jeszcze widoczne
         String lastLine;
         uint32_t lastMenuTime = millis() - menuTime;
+        #ifdef HAS_TOUCHSCREEN
+            if (touchCalibActive) lastMenuTime = 0;     // kalibracja dotyku: stukniecia nie sa klawiszami, menu nie wygasa
+        #endif
         if (!(menuDisplay==0) && !(menuDisplay==400) && !(menuDisplay==410) && !(menuDisplay==300) && !(menuDisplay>=500 && menuDisplay<=5100) && lastMenuTime > 30*1000) {
             menuDisplay     = 0;
             messageCallsign = "";
             messageText     = "";
         }
+        #if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
+            lastLine = "";                          // 14.11 (uzytkownik): bez podpowiedzi - w jej miejscu piata pozycja menu
+        #else
         if (keyDetected) {
-            lastLine = "<Back Up/Down Select>";
+            lastLine = "<Wstecz ^/v Wybierz>";
         } else {
-            lastLine = "1P=Down 2P=Back LP=Go";
+            lastLine = "1x=Dol 2x=Wstecz Dl=OK";
         }
+        #endif
 
         #if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
             topHeader1      = currentBeacon->callsign;
             const auto time_now = now();
-            topHeader1_1    = Utils::createDateString(time_now);
-            topHeader1_2    = Utils::createTimeString(time_now);
+            topHeader1_1    = Utils::createDateString(Utils::toLocal(time_now));
+            topHeader1_2    = Utils::createTimeString(Utils::toLocal(time_now));
             topHeader1_3    = "";
             topHeader2      = String(gps.location.lat(), 4);
             topHeader2      += " ";
@@ -154,9 +272,9 @@ namespace MENU_Utils {
             for (int i = topHeader2.length(); i < 19; i++) {
                 topHeader2 += " ";
             }
-            if (gps.satellites.value() <= 9) topHeader2 += " ";
+            if (satsShown() <= 9) topHeader2 += " ";
             topHeader2 += "SAT:";
-            topHeader2 += String(gps.satellites.value());
+            topHeader2 += String(satsShown());
             if (gps.hdop.hdop() > 5) {
                 topHeader2 += "X";
             } else if (gps.hdop.hdop() > 2 && gps.hdop.hdop() < 5) {
@@ -167,28 +285,129 @@ namespace MENU_Utils {
         #endif
 
         switch (menuDisplay) { // Graphic Menu is in here!!!!
+        #if defined(APPS_IN_EXTRAS) && defined(RADIO70_IN_MAIN) // 17.11: menu glowne 1-7 (7.Radio70); 18.11 Radio70 w Dodatkach
+            case 1:
+                displayShow("<< MENU >>", "  7.Radio70", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", MENU5("  4.Stacje"));
+                break;
+            case 2:
+                displayShow("<< MENU >>", "  1.Wiadomosci", "> 2.Konfiguracja", "  3.Raporty", "  4.Stacje", MENU5("  5.Winlink/Poczta"));
+                break;
+            case 3:
+                displayShow("<< MENU >>", "  2.Konfiguracja", "> 3.Raporty", "  4.Stacje", "  5.Winlink/Poczta", MENU5("  6.Dodatki"));
+                break;
+            case 4:
+                displayShow("<< MENU >>", "  3.Raporty", "> 4.Stacje", "  5.Winlink/Poczta", "  6.Dodatki", MENU5("  7.Radio70"));
+                break;
+            case 5:
+                displayShow("<< MENU >>", "  4.Stacje", "> 5.Winlink/Poczta", "  6.Dodatki", "  7.Radio70", MENU5("  1.Wiadomosci"));
+                break;
+            case 6:
+                displayShow("<< MENU >>", "  5.Winlink/Poczta", "> 6.Dodatki", "  7.Radio70", "  1.Wiadomosci", MENU5("  2.Konfiguracja"));
+                break;
+            case 7:
+                displayShow("<< MENU >>", "  6.Dodatki", "> 7.Radio70", "  1.Wiadomosci", "  2.Konfiguracja", MENU5("  3.Raporty"));
+                break;
+        #elif defined(APPS_IN_EXTRAS)           // 15.11: menu glowne 1-6 (aplikacje w 6.Dodatki)
+            case 1:
+                displayShow("<< MENU >>", "  6.Dodatki", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", MENU5("  4.Stacje"));
+                break;
+            case 2:
+                displayShow("<< MENU >>", "  1.Wiadomosci", "> 2.Konfiguracja", "  3.Raporty", "  4.Stacje", MENU5("  5.Winlink/Poczta"));
+                break;
+            case 3:
+                displayShow("<< MENU >>", "  2.Konfiguracja", "> 3.Raporty", "  4.Stacje", "  5.Winlink/Poczta", MENU5("  6.Dodatki"));
+                break;
+            case 4:
+                displayShow("<< MENU >>", "  3.Raporty", "> 4.Stacje", "  5.Winlink/Poczta", "  6.Dodatki", MENU5("  1.Wiadomosci"));
+                break;
+            case 5:
+                displayShow("<< MENU >>", "  4.Stacje", "> 5.Winlink/Poczta", "  6.Dodatki", "  1.Wiadomosci", MENU5("  2.Konfiguracja"));
+                break;
+            case 6:
+                displayShow("<< MENU >>", "  5.Winlink/Poczta", "> 6.Dodatki", "  1.Wiadomosci", "  2.Konfiguracja", MENU5("  3.Raporty"));
+                break;
+        #else
             case 1:     // 1. Messages
-                displayShow("<< MENU >>","  6.Extras", "> 1.Messages", "  2.Configuration", "  3.Reports", lastLine);
+                #if defined(HAS_MAP)
+                    displayShow("<< MENU >>","  0.Mapa", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", MENU5("  4.Stacje"));
+                #elif defined(HAS_POCSAG) && defined(HAS_VOICE) && defined(HAS_SPECTRUM)
+                    displayShow("<< MENU >>","  9.Widmo", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", lastLine);
+                #elif defined(HAS_POCSAG) && defined(HAS_VOICE)
+                    displayShow("<< MENU >>","  8.Glos", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", lastLine);
+                #elif defined(HAS_POCSAG)
+                    displayShow("<< MENU >>","  7.Pocsag", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", lastLine);
+                #else
+                    displayShow("<< MENU >>","  6.Dodatki", "> 1.Wiadomosci", "  2.Konfiguracja", "  3.Raporty", lastLine);
+                #endif
                 break;
             case 2:     // 2. Configuration
-                displayShow("<< MENU >>", "  1.Messages", "> 2.Configuration", "  3.Reports", "  4.Stations", lastLine);
+                displayShow("<< MENU >>", "  1.Wiadomosci", "> 2.Konfiguracja", "  3.Raporty", "  4.Stacje", MENU5("  5.Winlink/Poczta"));
                 break;
             case 3:     //3. Reports
-                displayShow("<< MENU >>", "  2.Configuration", "> 3.Reports", "  4.Stations", "  5.Winlink/Mail", lastLine);
+                displayShow("<< MENU >>", "  2.Konfiguracja", "> 3.Raporty", "  4.Stacje", "  5.Winlink/Poczta", MENU5("  6.Dodatki"));
                 break;
             case 4:     //4. Stations
-                displayShow("<< MENU >>", "  3.Reports", "> 4.Stations", "  5.Winlink/Mail", "  6.Extras", lastLine);
+                displayShow("<< MENU >>", "  3.Raporty", "> 4.Stacje", "  5.Winlink/Poczta", "  6.Dodatki", MENU5("  7.Pocsag"));
                 break;
             case 5:     //5. Winlink
-                displayShow("<< MENU >>", "  4.Stations", "> 5.Winlink/Mail", "  6.Extras", "  1.Messages", lastLine);
+                #ifdef HAS_POCSAG
+                    displayShow("<< MENU >>", "  4.Stacje", "> 5.Winlink/Poczta", "  6.Dodatki", "  7.Pocsag", MENU5("  8.Glos"));
+                #else
+                    displayShow("<< MENU >>", "  4.Stacje", "> 5.Winlink/Poczta", "  6.Dodatki", "  1.Wiadomosci", lastLine);
+                #endif
                 break;
             case 6:     //6. Extras
-                displayShow("<< MENU >>", "  5.Winlink/Mail", "> 6.Extras", "  1.Messages", "  2.Configuration", lastLine);
+                #if defined(HAS_POCSAG) && defined(HAS_VOICE)
+                    displayShow("<< MENU >>", "  5.Winlink/Poczta", "> 6.Dodatki", "  7.Pocsag", "  8.Glos", MENU5("  9.Widmo"));
+                #elif defined(HAS_POCSAG)
+                    displayShow("<< MENU >>", "  5.Winlink/Poczta", "> 6.Dodatki", "  7.Pocsag", "  1.Wiadomosci", lastLine);
+                #else
+                    displayShow("<< MENU >>", "  5.Winlink/Poczta", "> 6.Dodatki", "  1.Wiadomosci", "  2.Konfiguracja", lastLine);
+                #endif
                 break;
+            #ifdef HAS_POCSAG
+            case 7:     //7. POCSAG (pager na SX1262)
+                #if defined(HAS_VOICE) && defined(HAS_SPECTRUM)
+                    displayShow("<< MENU >>", "  6.Dodatki", "> 7.Pocsag", "  8.Glos", "  9.Widmo", MENU5("  0.Mapa"));
+                #elif defined(HAS_VOICE)
+                    displayShow("<< MENU >>", "  6.Dodatki", "> 7.Pocsag", "  8.Glos", "  1.Wiadomosci", lastLine);
+                #else
+                    displayShow("<< MENU >>", "  6.Dodatki", "> 7.Pocsag", "  1.Wiadomosci", "  2.Konfiguracja", lastLine);
+                #endif
+                break;
+            #endif
+            #ifdef HAS_VOICE
+            case 8:     //8. VOICE (wiadomosci glosowe Codec2 przez LoRa APRS)
+                #ifdef HAS_SPECTRUM
+                    #ifdef HAS_MAP
+                        displayShow("<< MENU >>", "  7.Pocsag", "> 8.Glos", "  9.Widmo", "  0.Mapa", MENU5("  1.Wiadomosci"));
+                    #else
+                        displayShow("<< MENU >>", "  7.Pocsag", "> 8.Glos", "  9.Widmo", "  1.Wiadomosci", lastLine);
+                    #endif
+                #else
+                    displayShow("<< MENU >>", "  7.Pocsag", "> 8.Glos", "  1.Wiadomosci", "  2.Konfiguracja", lastLine);
+                #endif
+                break;
+            #endif
+            #ifdef HAS_SPECTRUM
+            case 9:     //9. WIDMO (analizator widma, miernik "lis", skaner)
+                #ifdef HAS_MAP
+                    displayShow("<< MENU >>", "  8.Glos", "> 9.Widmo", "  0.Mapa", "  1.Wiadomosci", MENU5("  2.Konfiguracja"));
+                #else
+                    displayShow("<< MENU >>", "  8.Glos", "> 9.Widmo", "  1.Wiadomosci", "  2.Konfiguracja", lastLine);
+                #endif
+                break;
+            #endif
+            #ifdef HAS_MAP
+            case 19:    //0. MAPA (mapa OSM + stacje APRS; tez klawisz M na ekranie glownym)
+                displayShow("<< MENU >>", "  9.Widmo", "> 0.Mapa", "  1.Wiadomosci", "  2.Konfiguracja", MENU5("  3.Raporty"));
+                break;
+            #endif
+        #endif
 
 //////////
             case 10:    // 1.Messages ---> Messages Read
-                displayShow(" MESSAGES>", "> Read (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Write", "  Delete", "  APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "> Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Napisz", "  Usun", "  APRSThursday", lastLine);
                 break;
             case 100:   // 1.Messages ---> Messages Read ---> Display Received/Saved APRS Messages
                 {
@@ -197,31 +416,31 @@ namespace MENU_Utils {
 
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow(" MSG APRS>", "From --> " + msgSender, msgText,"                 Next=Down", "", "");
+                            displayShow(" WIAD. APRS>", "Od --> " + msgSender, msgText,"                 Dalej=Dol", "", "");
                         #else   // T-Deck
-                            displayShow("MSG APRS>", "From --> " + msgSender, msgText,"             Next=Down", "", "");
+                            displayShow("WIAD. APRS>", "Od --> " + msgSender, msgText,"O=odpowiedz  Dalej=Dol", "", "");
                         #endif
                     #else
-                        displayShow(" MSG APRS>", "From --> " + msgSender, msgText, "", "", "           Next=Down");
+                        displayShow(" WIAD. APRS>", "Od --> " + msgSender, msgText, "", "", "           Dalej=Dol");
                     #endif
                 }
                 break;
             case 11:    // 1.Messages ---> Messages Write
-                displayShow(" MESSAGES>", "  Read (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "> Write", "  Delete", "  APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "  Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "> Napisz", "  Usun", "  APRSThursday", lastLine);
                 break;
             case 110:   // 1.Messages ---> Messages Write ---> Write
                 if (keyDetected || keyboardConnected) {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WRITE MSG>", "", "CALLSIGN = " + String(messageCallsign), "", "", "<Back               Enter>");
+                            displayShow("NOWA WIAD.>", "", "ZNAK = " + String(messageCallsign), "", "", "<Wstecz             Enter>");
                         #else   //  T-DECK
-                            displayShow("WRITE MSG>", "", "CALLSIGN = " + String(messageCallsign), "", "", "<Back           Enter>");
+                            displayShow("NOWA WIAD.>", "", "ZNAK = " + String(messageCallsign), "", "", "<Wstecz         Enter>");
                         #endif
                     #else
-                        displayShow("WRITE MSG>", "", "CALLSIGN = " + String(messageCallsign), "", "", "<Back          Enter>");
+                        displayShow("NOWA WIAD.>", "", "ZNAK = " + String(messageCallsign), "", "", "<Wstecz        Enter>");
                     #endif
                 } else {
-                    displayShow("WRITE MSG>", "", "No Keyboard Detected", "Can't write Message", "", "1P = Back");
+                    displayShow("NOWA WIAD.>", "", "Brak klawiatury", "Nie mozna pisac", "", "1x = Wstecz");
                 }
                 break;
             case 111:
@@ -229,157 +448,192 @@ namespace MENU_Utils {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
                             if (messageText.length() < 10) {
-                                displayShow("WRITE MSG>", "CALLSIGN -> " + messageCallsign, "MSG -> " + messageText, "<Back      (0" + String(messageText.length()) + ")     Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "ZNAK -> " + messageCallsign, "WIAD -> " + messageText, "<Wstecz    (0" + String(messageText.length()) + ")     Enter>", "", "");
                             } else {
-                                displayShow("WRITE MSG>", "CALLSIGN -> " + messageCallsign, "MSG -> " + messageText, "<Back      (" + String(messageText.length()) + ")     Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "ZNAK -> " + messageCallsign, "WIAD -> " + messageText, "<Wstecz    (" + String(messageText.length()) + ")     Enter>", "", "");
                             }
                         #else   // T-Deck
                             if (messageText.length() < 10) {
-                                displayShow("WRITE MSG>", "CALLSIGN -> " + messageCallsign, "MSG -> " + messageText, "<Back    (0" + String(messageText.length()) + ")   Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "ZNAK -> " + messageCallsign, "WIAD -> " + messageText, "<Wstecz  (0" + String(messageText.length()) + ")   Enter>", "", "");
                             } else {
-                                displayShow("WRITE MSG>", "CALLSIGN -> " + messageCallsign, "MSG -> " + messageText, "<Back    (" + String(messageText.length()) + ")   Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "ZNAK -> " + messageCallsign, "WIAD -> " + messageText, "<Wstecz  (" + String(messageText.length()) + ")   Enter>", "", "");
                             }
                         #endif
                     #else
                         if (messageText.length() < 10) {
-                            displayShow("WRITE MSG>", "CALLSIGN -> " + messageCallsign, "MSG -> " + messageText, "", "", "<Back   (0" + String(messageText.length()) + ")   Enter>");
+                            displayShow("NOWA WIAD.>", "ZNAK -> " + messageCallsign, "WIAD -> " + messageText, "", "", "<Wstecz (0" + String(messageText.length()) + ")   Enter>");
                         } else {
-                            displayShow("WRITE MSG>", "CALLSIGN -> " + messageCallsign, "MSG -> " + messageText, "", "", "<Back   (" + String(messageText.length()) + ")   Enter>");
+                            displayShow("NOWA WIAD.>", "ZNAK -> " + messageCallsign, "WIAD -> " + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")   Enter>");
                         }
                     #endif
                 } else {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WRITE MSG>", "  --- MSG TOO LONG! ---", " -> " + messageText, "<Back   (" + String(messageText.length()) + ")",  "", "");
+                            displayShow("NOWA WIAD.>", "  -- ZA DLUGA WIAD. --", " -> " + messageText, "<Wstecz (" + String(messageText.length()) + ")",  "", "");
                         #else   // T-Deck
-                            displayShow("WRITE MSG>", "  --- MSG TOO LONG! ---", " -> " + messageText, "<Back   (" + String(messageText.length()) + ")", "", "");
+                            displayShow("NOWA WIAD.>", "  -- ZA DLUGA WIAD. --", " -> " + messageText, "<Wstecz (" + String(messageText.length()) + ")", "", "");
                         #endif
                     #else
-                        displayShow("WRITE MSG>", "--- MSG TOO LONG! ---", " -> " + messageText, "", "", "<Back   (" + String(messageText.length()) + ")");
+                        displayShow("NOWA WIAD.>", "-- ZA DLUGA WIAD. --", " -> " + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")");
                     #endif
                 }
                 break;
             case 12:    // 1.Messages ---> Messages Delete
-                displayShow(" MESSAGES>", "  Read (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Write", "> Delete", "  APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "  Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Napisz", "> Usun", "  APRSThursday", lastLine);
                 break;
             case 120:   // 1.Messages ---> Messages Delete ---> Delete: ALL
-                displayShow("DELETE MSG", "", "  DELETE APRS MSG?", "", "", " Confirm = LP or '>'");
+                displayShow("USUN WIAD.", "", "  USUNAC WIAD. APRS?", "", "", " Potwierdz: dlugo/'>'");
                 break;
             case 13:    // 1.Messages ---> APRSThursday
-                displayShow(" MESSAGES>", "  Read (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Write", "  Delete", "> APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "  Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Napisz", "  Usun", "> APRSThursday", lastLine);
                 break;
             case 130:   // 1.Messages ---> APRSThursday ---> Delete: ALL
-                displayShow(" APRS Thu.", "> Check In", "  Join", "  Unsubscribe", "  KeepSubscribed+12h", lastLine);
+                displayShow(" APRS Thu.", "> Zamelduj sie", "  Dolacz", "  Wypisz sie", "  Przedluz +12h", lastLine);
                 break;
             case 1300:
                 if (messageText.length() <= 67) {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
                             if (messageText.length() < 10) {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back      (0" + String(messageText.length()) + ")     Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz    (0" + String(messageText.length()) + ")     Enter>", "", "");
                             } else {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back      (" + String(messageText.length()) + ")     Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz    (" + String(messageText.length()) + ")     Enter>", "", "");
                             }
                         #else   // T-Deck
                             if (messageText.length() < 10) {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back    (0" + String(messageText.length()) + ")   Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz  (0" + String(messageText.length()) + ")   Enter>", "", "");
                             } else {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back    (" + String(messageText.length()) + ")   Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz  (" + String(messageText.length()) + ")   Enter>", "", "");
                             }
                         #endif
                     #else
                         if (messageText.length() < 10) {
-                            displayShow("WRITE MSG>", "  - APRSThursday -", "MSG -> " + messageText, "", "", "<Back   (0" + String(messageText.length()) + ")   Enter>");
+                            displayShow("NOWA WIAD.>", "  - APRSThursday -", "WIAD -> " + messageText, "", "", "<Wstecz (0" + String(messageText.length()) + ")   Enter>");
                         } else {
-                            displayShow("WRITE MSG>", "  - APRSThursday -", "MSG -> " + messageText, "", "", "<Back   (" + String(messageText.length()) + ")   Enter>");
+                            displayShow("NOWA WIAD.>", "  - APRSThursday -", "WIAD -> " + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")   Enter>");
                         }
                     #endif
                 } else {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WRITE MSG>", "  --- MSG TOO LONG! ---", " -> " + messageText, "<Back   (" + String(messageText.length()) + ")",  "", "");
+                            displayShow("NOWA WIAD.>", "  -- ZA DLUGA WIAD. --", " -> " + messageText, "<Wstecz (" + String(messageText.length()) + ")",  "", "");
                         #else   // T-Deck
-                            displayShow("WRITE MSG>", "  --- MSG TOO LONG! ---", " -> " + messageText, "<Back   (" + String(messageText.length()) + ")", "", "");
+                            displayShow("NOWA WIAD.>", "  -- ZA DLUGA WIAD. --", " -> " + messageText, "<Wstecz (" + String(messageText.length()) + ")", "", "");
                         #endif
                     #else
-                        displayShow("WRITE MSG>", "--- MSG TOO LONG! ---", " -> " + messageText, "", "", "<Back   (" + String(messageText.length()) + ")");
+                        displayShow("NOWA WIAD.>", "-- ZA DLUGA WIAD. --", " -> " + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")");
                     #endif
                 }
                 break;
             case 131:   // 1.Messages ---> APRSThursday ---> Delete: ALL
-                displayShow(" APRS Thu.", "  Check In", "> Join", "  Unsubscribe", "  KeepSubscribed+12h", lastLine);
+                displayShow(" APRS Thu.", "  Zamelduj sie", "> Dolacz", "  Wypisz sie", "  Przedluz +12h", lastLine);
                 break;
             case 1310:
                 if (messageText.length() <= 67) {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
                             if (messageText.length() < 10) {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back      (0" + String(messageText.length()) + ")     Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz    (0" + String(messageText.length()) + ")     Enter>", "", "");
                             } else {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back      (" + String(messageText.length()) + ")     Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz    (" + String(messageText.length()) + ")     Enter>", "", "");
                             }
                         #else   // T-Deck
                             if (messageText.length() < 10) {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back    (0" + String(messageText.length()) + ")   Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz  (0" + String(messageText.length()) + ")   Enter>", "", "");
                             } else {
-                                displayShow("WRITE MSG>", "    - APRSThursday -", "MSG -> " + messageText, "<Back    (" + String(messageText.length()) + ")   Enter>", "", "");
+                                displayShow("NOWA WIAD.>", "    - APRSThursday -", "WIAD -> " + messageText, "<Wstecz  (" + String(messageText.length()) + ")   Enter>", "", "");
                             }
                         #endif
                     #else
                         if (messageText.length() < 10) {
-                            displayShow("WRITE MSG>", "  - APRSThursday -", "MSG -> " + messageText, "", "", "<Back   (0" + String(messageText.length()) + ")   Enter>");
+                            displayShow("NOWA WIAD.>", "  - APRSThursday -", "WIAD -> " + messageText, "", "", "<Wstecz (0" + String(messageText.length()) + ")   Enter>");
                         } else {
-                            displayShow("WRITE MSG>", "  - APRSThursday -", "MSG -> " + messageText, "", "", "<Back   (" + String(messageText.length()) + ")   Enter>");
+                            displayShow("NOWA WIAD.>", "  - APRSThursday -", "WIAD -> " + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")   Enter>");
                         }
                     #endif
                 } else {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WRITE MSG>", "  --- MSG TOO LONG! ---", " -> " + messageText, "<Back   (" + String(messageText.length()) + ")",  "", "");
+                            displayShow("NOWA WIAD.>", "  -- ZA DLUGA WIAD. --", " -> " + messageText, "<Wstecz (" + String(messageText.length()) + ")",  "", "");
                         #else   // T-Deck
-                            displayShow("WRITE MSG>", "  --- MSG TOO LONG! ---", " -> " + messageText, "<Back   (" + String(messageText.length()) + ")", "", "");
+                            displayShow("NOWA WIAD.>", "  -- ZA DLUGA WIAD. --", " -> " + messageText, "<Wstecz (" + String(messageText.length()) + ")", "", "");
                         #endif
                     #else
-                        displayShow("WRITE MSG>", "--- MSG TOO LONG! ---", " -> " + messageText, "", "", "<Back   (" + String(messageText.length()) + ")");
+                        displayShow("NOWA WIAD.>", "-- ZA DLUGA WIAD. --", " -> " + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")");
                     #endif
                 }
                 break;
             case 132:   // 1.Messages ---> APRSThursday ---> Delete: ALL
-                displayShow(" APRS Thu.", "  Check In", "  Join", "> Unsubscribe", "  KeepSubscribed+12h", lastLine);
+                displayShow(" APRS Thu.", "  Zamelduj sie", "  Dolacz", "> Wypisz sie", "  Przedluz +12h", lastLine);
                 break;
             case 133:   // 1.Messages ---> APRSThursday ---> Delete: ALL
-                displayShow(" APRS Thu.", "  Check In", "  Join", "  Unsubscribe", "> KeepSubscribed+12h", lastLine);
+                displayShow(" APRS Thu.", "  Zamelduj sie", "  Dolacz", "  Wypisz sie", "> Przedluz +12h", lastLine);
                 break;
 
 //////////
+        #ifdef HAS_TOUCHSCREEN         // 14.11: + Dotyk (wl./wyl., kalibracja) + Moje ramki (echo przez digi)
+            case 20:    // 2.Configuration ---> Callsign / Freq / Display / BT / Status / Sound / Reboot / Off / Dotyk / Moje ramki
+            case 21:
+            case 22:
+            case 23:
+            case 24:
+            case 25:
+            case 26:
+            case 27:
+            case 28:
+            case 29:
+            case 2900: {                // 15.11: + Czas (UTC / PL) jako 11. pozycja
+                auto item = [](int k) -> String {
+                    switch (k) {
+                        case 0:  return "Zmien znak ";
+                        case 1:  return "Zmien czestotliwosc";
+                        case 2:  return "Ekran";
+                        case 3:  return checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")";
+                        case 4:  return "Status";
+                        case 5:  return "Dzwiek";
+                        case 6:  return "Restart";
+                        case 7:  return "Wylacz";
+                        case 8:  return "Dotyk";
+                        case 9:  return "Echo ramek     (" + checkProcessActive(MSG_Utils::ownShown()) + ")";
+                        default: return "Czas           (" + String(Utils::tzName()) + ")";
+                    }
+                };
+                const int n = 11;
+                int cur = menuDisplay == 2900 ? 10 : menuDisplay - 20;
+                displayShow(" KONFIG>", "  " + item((cur + n - 1) % n), "> " + item(cur), "  " + item((cur + 1) % n),
+                            "  " + item((cur + 2) % n), MENU5("  " + item((cur + 3) % n)));
+                break;
+            }
+        #else
             case 20:    // 2.Configuration ---> Callsign
-                displayShow(" CONFIG>", "  Power Off", "> Change Callsign ", "  Change Frequency", "  Display",lastLine);
+                displayShow(" KONFIG>", "  Wylacz", "> Zmien znak ", "  Zmien czestotliwosc", "  Ekran",lastLine);
                 break;
             case 21:    // 2.Configuration ---> Change Freq
-                displayShow(" CONFIG>", "  Change Callsign ", "> Change Frequency", "  Display", "  " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")",lastLine);
+                displayShow(" KONFIG>", "  Zmien znak ", "> Zmien czestotliwosc", "  Ekran", "  " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")",lastLine);
                 break;
             case 22:    // 2.Configuration ---> Display
-                displayShow(" CONFIG>", "  Change Frequency", "> Display", "  " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")", "  Status",lastLine);
+                displayShow(" KONFIG>", "  Zmien czestotliwosc", "> Ekran", "  " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")", "  Status",lastLine);
                 break;
             case 23:    // 2.Configuration ---> Bluetooth
-                displayShow(" CONFIG>", "  Display",  "> " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")", "  Status", "  Notifications", lastLine);
+                displayShow(" KONFIG>", "  Ekran",  "> " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")", "  Status", "  Dzwiek", lastLine);
                 break;
             case 24:    // 2.Configuration ---> Status
-                displayShow(" CONFIG>", "  " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")", "> Status","  Notifications", "  Reboot",lastLine);
+                displayShow(" KONFIG>", "  " + checkBTType() + " (" + checkProcessActive(bluetoothActive) + ")", "> Status","  Dzwiek", "  Restart",lastLine);
                 break;
-            case 25:    // 2.Configuration ---> Notifications
-                displayShow(" CONFIG>", "  Status", "> Notifications", "  Reboot", "  Power Off",lastLine);
+            case 25:    // 2.Configuration ---> Sound (14.11: zamiast Notifications)
+                displayShow(" KONFIG>", "  Status", "> Dzwiek", "  Restart", "  Wylacz",lastLine);
                 break;
             case 26:    // 2.Configuration ---> Reboot
-                displayShow(" CONFIG>", "  Notifications", "> Reboot", "  Power Off", "  Change Callsign",lastLine);
+                displayShow(" KONFIG>", "  Dzwiek", "> Restart", "  Wylacz", "  Zmien znak",lastLine);
                 break;
             case 27:    // 2.Configuration ---> Power Off
-                displayShow(" CONFIG>", "  Reboot", "> Power Off", "  Change Callsign", "  Change Frequency",lastLine);
+                displayShow(" KONFIG>", "  Restart", "> Wylacz", "  Zmien znak", "  Zmien czestotliwosc",lastLine);
                 break;
+        #endif
 
 
             case 200:   // 2.Configuration ---> Change Callsign
-                displayShow(" CALLSIGN>", "","  Confirm Change?","","","<Back         Select>");
+                displayShow(" ZNAK>", "","  Potwierdz zmiane?","","","<Wstecz      Wybierz>");
                 break;
 
             case 210:   // 2.Configuration ---> Change Frequency
@@ -389,71 +643,128 @@ namespace MENU_Utils {
                     case 2: freqChangeWarning = "      UK --> US"; break;
                     case 3: freqChangeWarning = "      US --> EU"; break;
                 }
-                displayShow("LORA FREQ>", "","   Confirm Change?", freqChangeWarning, "", "<Back         Select>");
+                displayShow("CZEST. LORA>", "","   Potwierdz zmiane?", freqChangeWarning, "", "<Wstecz      Wybierz>");
                 break;
 
-            case 220:   // 2.Configuration ---> Display ---> ECO Mode
-                displayShow(" DISPLAY>", "", "> ECO Mode    (" + checkProcessActive(displayEcoMode) + ")", "  Brightness  (" + screenBrightnessAsString(screenBrightness) + ")","",lastLine);
+            case 220:   // 2.Configuration ---> Display ---> ECO Mode / Brightness / Keyb light / Keyb timer
+            case 221:
+            case 222:
+            case 223: {
+                String o[4] = {"  Tryb ECO    (" + checkProcessActive(displayEcoMode) + ")",
+                               "  Jasnosc     (" + screenBrightnessAsString(screenBrightness) + ")",
+                               "  Podsw.klaw. (" + kbdLightAsString() + ")",
+                               "  Czas podsw. (" + kbdTimerAsString() + ")"};
+                o[menuDisplay - 220].setCharAt(0, '>');
+                displayShow(" EKRAN>", o[0], o[1], o[2], o[3], lastLine);
                 break;
-
-            case 221:   // 2.Configuration ---> Display ---> Brightness
-                displayShow(" DISPLAY>", "", "  ECO Mode    (" + checkProcessActive(displayEcoMode) + ")", "> Brightness  (" + screenBrightnessAsString(screenBrightness) + ")","",lastLine);
+            }
+            case 2220:  // Keyb light: Off / Low / Mid / Max
+            case 2221:
+            case 2222:
+            case 2223: {
+                String o[4] = {"  Wyl", "  Mala", "  Srednia", "  Max"};
+                o[menuDisplay - 2220].setCharAt(0, '>');
+                displayShow("PODSW. KLAW.", o[0], o[1], o[2], o[3], lastLine);
                 break;
+            }
+            case 2230:  // Keyb timer: 1/3/5/10 s od ostatniego klawisza albo Always
+            case 2231:
+            case 2232:
+            case 2233:
+            case 2234: {
+                String o[5] = {"  1 s", "  3 s", "  5 s", "  10 s", "  Zawsze"};
+                o[menuDisplay - 2230].setCharAt(0, '>');
+                displayShow("CZAS PODSW.", o[0], o[1], o[2], o[3], o[4]);
+                break;
+            }
             case 2210:   // 2.Configuration ---> Display ---> Brightness: MIN
-                displayShow("BRIGHTNESS", "", "> Low", "  Mid","  Max",lastLine);
+                displayShow("JASNOSC", "", "> Mala", "  Srednia","  Max",lastLine);
                 break;
             case 2211:   // 2.Configuration ---> Display ---> Brightness: MID
-                displayShow("BRIGHTNESS", "", "  Low", "> Mid","  Max",lastLine);
+                displayShow("JASNOSC", "", "  Mala", "> Srednia","  Max",lastLine);
                 break;
             case 2212:   // 2.Configuration ---> Display ---> Brightness: MAX
-                displayShow("BRIGHTNESS", "", "  Low", "  Mid","> Max",lastLine);
+                displayShow("JASNOSC", "", "  Mala", "  Srednia","> Max",lastLine);
                 break;
 
-            case 230:
-                if (bluetoothActive) {
-                    bluetoothActive = false;
-                    displayShow("BLUETOOTH>", "", " Bluetooth --> OFF", 1000);
-                } else {
-                    bluetoothActive = true;
-                    displayShow("BLUETOOTH>", "", " Bluetooth --> ON", 1000);
+            #ifdef HAS_TOUCHSCREEN
+            case 29000: // 15.11: 2.Configuration ---> Czas ---> UTC / PL (ENTER / kulka w prawo = wybierz)
+            case 29001:
+                displayShow(" CZAS>", String("Teraz: ") + (Utils::timePL() ? "PL (CET/CEST)" : "UTC"),
+                            String(menuDisplay == 29000 ? "> " : "  ") + "UTC",
+                            String(menuDisplay == 29001 ? "> " : "  ") + "PL (zima/lato auto)", "", lastLine);
+                break;
+            case 280:   // 2.Configuration ---> Dotyk ---> wl./wyl.
+            case 281:   // 2.Configuration ---> Dotyk ---> kalibracja
+                displayShow(" DOTYK>", String(menuDisplay == 280 ? "> " : "  ") + "Dotyk bez mapy (" + checkProcessActive(TOUCH_Utils::enabled()) + ")",
+                            String(menuDisplay == 281 ? "> " : "  ") + "Kalibracja", "", "", lastLine);
+                break;
+            #endif
+            case 230:   // 14.11: zmiana dopiero klawiszem (ENTER / kulka w prawo), zapis i restart - Bluetooth startuje tylko przy uruchomieniu
+                displayShow("BLUETOOTH>", "", String("  Teraz: ") + (Config.bluetooth.active ? "WL" : "WYL"),
+                            Config.bluetooth.active ? "> Wylacz + restart" : "> Wlacz + restart", "", lastLine);
+                break;
+
+            case 240:    // 2.Configuration ---> Status (14.11: wpisanie i nadanie)
+            case 241: {
+                String now = currentBeacon->status.length() ? currentBeacon->status.substring(0, 17) : String("(brak)");
+                displayShow(" STATUS>", "Teraz: " + now, menuDisplay == 240 ? "> Napisz" : "  Napisz",
+                            menuDisplay == 241 ? "> Wyslij teraz" : "  Wyslij teraz", "", lastLine);
+                break;
+            }
+            case 2400:   // 2.Configuration ---> Status ---> Write
+                displayShow("STATUS>", messageText.length() ? messageText : String("_"), "", "ENTER = zapisz+wyslij",
+                            "<Wstecz  (" + String(messageText.length()) + "/62)", "");     // tekst do 3 wierszy, nad przyciskami
+                break;
+
+            case 250:    // 2.Configuration ---> Sound (14.11: dzwieki trackera przez glosnik)
+            case 251:
+            case 252:
+            case 253:
+            case 254:
+            case 255: {
+                const char* names[6] = {"Dzwieki", "Przy nadaniu", "Wiadomosc", "Nowa stacja", "Slaba bateria", "Przy starcie"};
+                const bool vals[6] = {Config.notification.buzzerActive, Config.notification.txBeep, Config.notification.messageRxBeep,
+                                      Config.notification.stationBeep, Config.notification.lowBatteryBeep, Config.notification.bootUpBeep};
+                int sel = menuDisplay - 250;
+                #if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
+                    const int rows = 5;                 // 14.11: bez podpowiedzi - 5 pozycji
+                #else
+                    const int rows = 4;
+                #endif
+                int first = sel - 1 < 0 ? 0 : (sel - 1 > 6 - rows ? 6 - rows : sel - 1);
+                String o[5];
+                for (int i = 0; i < rows; i++) {
+                    int k = first + i;
+                    o[i] = String(k == sel ? "> " : "  ") + names[k] + " (" + (vals[k] ? "WL" : "WYL") + ")";
                 }
-                menuDisplay = 23;
+                displayShow(" DZWIEK>", o[0], o[1], o[2], o[3], rows == 5 ? o[4] : lastLine);
                 break;
-
-            case 240:    // 2.Configuration ---> Status
-                displayShow(" STATUS>", "", "> Write","  Select","",lastLine);
-                break;
-            case 241:    // 2.Configuration ---> Status
-                displayShow(" STATUS>", "", "  Write","> Select","",lastLine);
-                break;
-
-            case 250:    // 2.Configuration ---> Notifications
-                displayShow(" NOTIFIC>", "> Turn Off Sound/Led","","","",lastLine);
-                break;
+            }
 
             case 260:   // 2.Configuration ---> Reboot
                 if (keyDetected) {
-                    displayShow(" REBOOT?", "","Confirm Reboot...","","","<Back   Enter=Confirm");
+                    displayShow(" RESTART?", "","Potwierdz restart...","","","<Wstecz Enter=OK");
                 } else {
-                    displayShow(" REBOOT?", "no Keyboard Detected"," Use RST Button to","Reboot Tracker","",lastLine);
+                    displayShow(" RESTART?", "brak klawiatury"," Uzyj przycisku RST","aby zrestartowac","",lastLine);
                 }
                 break;
             case 270:   // 2.Configuration ---> Power Off
-                displayShow("POWER OFF?", "","Confirm Power Off...","","","<Back Enter/>=Confirm");
+                displayShow("WYLACZYC?", "","Potwierdz wylaczenie","","","<Wstecz Enter/>=OK");
                 break;
 
 //////////
             case 30:     // 3. Reports : Wx Report
-                displayShow(" REPORTS >","> 1.Wx Report", "  2.Hospital QTH", "  3.Police QTH", "  4.Fire Station QTH", lastLine);
+                displayShow(" RAPORTY >","> 1.Pogoda (Wx)", "  2.Szpital QTH", "  3.Policja QTH", "  4.Straz pozarna QTH", lastLine);
                 break;
             case 31:     // 3. Reports : Nearest Hospital
-                displayShow(" REPORTS >","  1.Wx Report", "> 2.Hospital QTH", "  3.Police QTH", "  4.Fire Station QTH", lastLine);
+                displayShow(" RAPORTY >","  1.Pogoda (Wx)", "> 2.Szpital QTH", "  3.Policja QTH", "  4.Straz pozarna QTH", lastLine);
                 break;
             case 32:     // 3. Reports : Nearest Police Station
-                displayShow(" REPORTS >","  1.Wx Report", "  2.Hospital QTH", "> 3.Police QTH", "  4.Fire Station QTH", lastLine);
+                displayShow(" RAPORTY >","  1.Pogoda (Wx)", "  2.Szpital QTH", "> 3.Policja QTH", "  4.Straz pozarna QTH", lastLine);
                 break;
             case 33:     // 3. Reports : Nearest Fire Station
-                displayShow(" REPORTS >","  1.Wx Report", "  2.Hospital QTH", "  3.Police QTH", "> 4.Fire Station QTH", lastLine);
+                displayShow(" RAPORTY >","  1.Pogoda (Wx)", "  2.Szpital QTH", "  3.Policja QTH", "> 4.Straz pozarna QTH", lastLine);
                 break;
 
             case 300:
@@ -462,43 +773,87 @@ namespace MENU_Utils {
 
 //////////
             case 40:    //4.Stations ---> Packet Decoder
-                displayShow(" STATIONS>", "", "> Packet Decoder", "  Near By Stations", "", "<Back");
+                displayShow(" STACJE>", "", "> Dekoder pakietow", "  Stacje w poblizu", "", "<Wstecz");
                 break;
             case 41:    //4.Stations ---> Near By Stations
-                displayShow(" STATIONS>", "", "  Packet Decoder", "> Near By Stations", "", "<Back");
+                displayShow(" STACJE>", "", "  Dekoder pakietow", "> Stacje w poblizu", "", "<Wstecz");
                 break;
 
-            case 400:   //4.Stations ---> Packet Decoder
-                if (lastReceivedPacket.sender != currentBeacon->callsign) {
-                    String firstLineDecoder = padForDisplay(lastReceivedPacket.sender);
-                    firstLineDecoder += lastReceivedPacket.symbol;
-
-                    if (lastReceivedPacket.type == 0 || lastReceivedPacket.type == 4) {      // gps and Mic-E gps
-
-                        char bufferCourseSpeedAltitude[24];
-                        sprintf(bufferCourseSpeedAltitude, "A=%04dm %3dkm/h %3d", lastReceivedPacket.altitude, lastReceivedPacket.speed, lastReceivedPacket.course);
-                        String courseSpeedAltitude = String(bufferCourseSpeedAltitude);
-
-                        double distanceKm = TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), lastReceivedPacket.latitude, lastReceivedPacket.longitude) / 1000.0;
-                        double courseTo   = TinyGPSPlus::courseTo(gps.location.lat(), gps.location.lng(), lastReceivedPacket.latitude, lastReceivedPacket.longitude);
-
-                        String pathDec = (lastReceivedPacket.path.length() > 14) ? "P:" : "PATH:  ";
-                        pathDec += lastReceivedPacket.path;
-
-                        displayShow(firstLineDecoder, "GPS " + String(lastReceivedPacket.latitude,3) + " " + String(lastReceivedPacket.longitude,3), courseSpeedAltitude, "D:" + String(distanceKm) + "km    " + String(courseTo,0), pathDec, "< RSSI:" + String(lastReceivedPacket.rssi) + " SNR:" + String(lastReceivedPacket.snr));
-                    } else if (lastReceivedPacket.type == 1) {    // message
-                        displayShow(firstLineDecoder, "ADDRESSEE: " + lastReceivedPacket.addressee, "MSG:  " + lastReceivedPacket.payload, "", "", "< RSSI:" + String(lastReceivedPacket.rssi) + " SNR:" + String(lastReceivedPacket.snr));
-                    } else if (lastReceivedPacket.type == 2) {    // status
-                        displayShow(firstLineDecoder, "-------STATUS-------", lastReceivedPacket.payload, "", "", "< RSSI:" + String(lastReceivedPacket.rssi) + " SNR:" + String(lastReceivedPacket.snr));
-                    } else if (lastReceivedPacket.type == 3) {    // telemetry
-                        displayShow(firstLineDecoder, "------TELEMETRY------", "", "", "", "< RSSI:" + String(lastReceivedPacket.rssi) + " SNR:" + String(lastReceivedPacket.snr));
-                    } else if (lastReceivedPacket.type == 5) {    // object
-                        displayShow(firstLineDecoder, "-------OBJECT-------", "", "", "", "< RSSI:" + String(lastReceivedPacket.rssi) + " SNR:" + String(lastReceivedPacket.snr));
+            case 400: {  //4.Stations ---> Packet Decoder
+                // 14.11 (uzytkownik): + czytelny komentarz z ramki (pogoda, PHG, radio...); RSSI/SNR w naglowku
+                const APRSPacket& p = lastReceivedPacket;
+                if (p.sender != currentBeacon->callsign || MSG_Utils::ownShown()) {     // Moje ramki WL: tez wlasne
+                    String head = padForDisplay(p.sender) + p.symbol + " " + String(p.rssi) + "/" + String(p.snr, 1);
+                    String rows[6];
+                    int n = 0;
+                    String pathRow = p.path.length() ? String(p.path.length() > 16 ? "P:" : "PATH: ") + p.path : String("PATH: bezposrednio");
+                    APRS_COMMENT::Weather wx;
+                    String wxData;
+                    bool wxPos  = p.type == 0 && APRS_COMMENT::parseWeather(p.payload, p.symbol, p.course, p.speed, wx);
+                    bool wxNoPos = !wxPos && p.type == 6 && APRS_COMMENT::positionlessWeather(p.payload, wxData) &&
+                                   APRS_COMMENT::parseWeather(wxData, "_", 0, 0, wx);
+                    String dRow;
+                    if (p.type == 0 || p.type == 4) {
+                        double distanceKm = TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), p.latitude, p.longitude) / 1000.0;
+                        double courseTo   = TinyGPSPlus::courseTo(gps.location.lat(), gps.location.lng(), p.latitude, p.longitude);
+                        dRow = gps.location.isValid() ? "D:" + String(distanceKm) + "km    " + String(courseTo, 0) : String("D: brak pozycji GPS");
                     }
+                    if (wxPos || wxNoPos) {                     // stacja pogodowa: pogoda zamiast kursu/predkosci (to byl wiatr)
+                        String t;
+                        if (wx.tempC > -900) t += String(wx.tempC, 1) + "C";
+                        if (wx.hum >= 0) t += String(t.length() ? " " : "") + String(wx.hum) + "%";
+                        if (wx.hPa > 0) t += String(t.length() ? " " : "") + String(wx.hPa, 1) + "hPa";
+                        rows[n++] = t.length() ? t : String("-------POGODA-------");
+                        String w = APRS_COMMENT::windText(wx);
+                        if (w.length()) rows[n++] = "wiatr " + w;
+                        String r;
+                        if (wx.rain1hMm >= 0) r += "1h:" + String(wx.rain1hMm, 1);
+                        if (wx.rain24hMm >= 0) r += String(r.length() ? " " : "") + "24h:" + String(wx.rain24hMm, 1);
+                        if (r.length()) rows[n++] = "opad " + r + "mm";
+                        else if (wx.rainMidMm >= 0) rows[n++] = "opad od 0:00 " + String(wx.rainMidMm, 1) + "mm";
+                        if (dRow.length()) rows[n++] = dRow;
+                        rows[n++] = pathRow;
+                        wrapRows(wx.rest, rows, n, 6);
+                    } else if (p.type == 0 || p.type == 4) {    // gps and Mic-E gps
+                        char bufferCourseSpeedAltitude[24];
+                        sprintf(bufferCourseSpeedAltitude, "A=%04dm %3dkm/h %3d", p.altitude, p.speed, p.course);
+                        rows[n++] = "GPS " + String(p.latitude, 3) + " " + String(p.longitude, 3);
+                        rows[n++] = String(bufferCourseSpeedAltitude);
+                        rows[n++] = dRow;
+                        rows[n++] = pathRow;
+                        wrapRows(APRS_COMMENT::readable(p.payload, p.symbol, p.type, p.course, p.speed, false), rows, n, 6);
+                    } else if (p.type == 1) {                   // message
+                        rows[n++] = "ADRESAT: " + p.addressee;
+                        wrapRows("WIAD: " + p.payload, rows, n, 6);
+                    } else if (p.type == 2) {                   // status
+                        rows[n++] = "-------STATUS-------";
+                        wrapRows(p.payload, rows, n, 6);
+                    } else if (p.type == 3) {                   // telemetry
+                        rows[n++] = "-----TELEMETRIA-----";
+                        wrapRows(p.payload, rows, n, 6);
+                    } else if (p.type == 5) {                   // object: nazwa + czytelny komentarz
+                        rows[n++] = "OBIEKT: " + p.payload.substring(0, 9);
+                        int ps = 17;                            // nazwa (9) + '*'/'_' + czas (7)
+                        if ((int)p.payload.length() > ps + 13) {
+                            bool unc = isDigit(p.payload[ps]);
+                            String sym = p.payload.substring(ps + (unc ? 18 : 9), ps + (unc ? 19 : 10));
+                            wrapRows(APRS_COMMENT::readable(p.payload.substring(ps + (unc ? 19 : 13)), sym, 5, 0, 0), rows, n, 6);
+                        }
+                    } else {                                    // inny pakiet: dane ramki
+                        rows[n++] = "-----INNY PAKIET----";
+                        int c = p.payload.indexOf(':');
+                        wrapRows(c >= 0 ? p.payload.substring(c + 1) : p.payload, rows, n, 6);
+                    }
+                    showRows(head, rows, n);
                 }
                 break;
+            }
             case 410:    //4.Stations ---> Near By Stations
-                displayShow(" NEAR BY>", STATION_Utils::getNearStation(0), STATION_Utils::getNearStation(1), STATION_Utils::getNearStation(2), STATION_Utils::getNearStation(3), "<Back");
+                if (STATION_Utils::getNearStation(0).length() == 0) {     // 14.11: pusta lista - dlaczego
+                    displayShow(" W POBLIZU>", "", gps.location.isValid() ? "  (brak stacji)" : "  (czekam na GPS)", "", "", "<Wstecz");
+                } else {
+                    displayShow(" W POBLIZU>", STATION_Utils::getNearStation(0), STATION_Utils::getNearStation(1), STATION_Utils::getNearStation(2), STATION_Utils::getNearStation(3), "<Wstecz");
+                }
                 break;
 
 //////////
@@ -506,219 +861,269 @@ namespace MENU_Utils {
                 if (winlinkStatus == 5) {
                     menuDisplay = 5000;
                 } else {
-                    displayShow(" WINLINK>", "> Login" , "  Read SavedMails(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Delete SavedMails", "  Wnlk Comment (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
+                    displayShow(" WINLINK>", "> Zaloguj" , "  Czytaj zapisane(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Usun zapisane", "  Koment. WLNK (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
                 }
                 break;
             case 51:    // 5.Winlink
-                displayShow(" WINLINK>", "  Login" , "> Read SavedMails(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Delete SavedMails", "  Wnlk Comment (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
+                displayShow(" WINLINK>", "  Zaloguj" , "> Czytaj zapisane(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Usun zapisane", "  Koment. WLNK (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
                 break;
             case 52:    // 5.Winlink
-                displayShow(" WINLINK>", "  Login" , "  Read SavedMails(" + String(MSG_Utils::getNumWLNKMails()) + ")", "> Delete SavedMails", "  Wnlk Comment (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
+                displayShow(" WINLINK>", "  Zaloguj" , "  Czytaj zapisane(" + String(MSG_Utils::getNumWLNKMails()) + ")", "> Usun zapisane", "  Koment. WLNK (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
                 break;
             case 53:    // 5.Winlink
-                displayShow(" WINLINK>", "  Login" , "  Read SavedMails(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Delete SavedMails", "> Wnlk Comment (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
+                displayShow(" WINLINK>", "  Zaloguj" , "  Czytaj zapisane(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Usun zapisane", "> Koment. WLNK (" + checkProcessActive(winlinkCommentState) + ")" , lastLine);
                 break;
 
             case 500:    // 5.Winlink ---> Login
-                displayShow(" WINLINK>", "" , "Login Initiation ...", "Challenge -> waiting", "" , "");
+                displayShow(" WINLINK>", "" , "Logowanie ...", "Wyzwanie -> czekam", "" , "");
                 break;
             case 501:    // 5.Winlink ---> Login
-                displayShow(" WINLINK>", "" , "Login Initiation ...", "Challenge -> sent", "" , "");
+                displayShow(" WINLINK>", "" , "Logowanie ...", "Wyzwanie -> wyslane", "" , "");
                 break;
             case 502:    // 5.Winlink ---> Login
-                displayShow(" WINLINK>", "" , "Login Initiation ...", "Challenge -> ack ...", "" , "");
+                displayShow(" WINLINK>", "" , "Logowanie ...", "Wyzwanie -> ack ...", "" , "");
                 break;
 
             case 5000:   // WINLINK: List Pend. Mail //
-                displayShow("WLNK MENU>", "  Write Mail" , "> List Pend. Mails", "  Downloaded Mails", "  Read Mail    (R#)", lastLine);
+                displayShow("WLNK MENU>", "  Napisz mail" , "> Oczekujace maile", "  Pobrane maile", "  Czytaj mail   (R#)", MENU5("  Odpowiedz     (Y#)"));
                 break;
 
             case 5010:    // WINLINK: Downloaded Mails //
-                displayShow("WLNK MENU>", "  List Pend. Mails", "> Downloaded Mails", "  Read Mail    (R#)", "  Reply Mail   (Y#)", lastLine);
+                displayShow("WLNK MENU>", "  Oczekujace maile", "> Pobrane maile", "  Czytaj mail   (R#)", "  Odpowiedz     (Y#)", MENU5("  Przekaz mail  (F#)"));
                 break;
             case 50100:    // WINLINK: Downloaded Mails //
-                displayShow(" WINLINK>", "" , "> Read SavedMails(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Delete SavedMails", "" , lastLine);
+                displayShow(" WINLINK>", "" , "> Czytaj zapisane(" + String(MSG_Utils::getNumWLNKMails()) + ")", "  Usun zapisane", "" , lastLine);
                 break;
-            case 50101:    // WINLINK: Downloaded Mails //
+            case 50101:    // WINLINK: czytanie maili (14.11): wszystkie linie zawiniete, gora/dol przewija, za koncem wyjscie
                 {
-                    String mailText = loadedWLNKMails[messagesIterator];
-
-                    #ifdef HAS_TFT
-                        #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WLNK MAIL>", mailText, "                 Next=Down", "", "", "");
-                        #else   // T-Deck
-                            displayShow("WLNK MAIL>", mailText, "             Next=Down", "", "", "");
-                        #endif
-                    #else
-                        displayShow("WLNK MAIL>", "", mailText, "", "", "           Next=Down");
-                    #endif
-
+                    std::vector<String> rows;
+                    wlnkRows(rows);
+                    int n = rows.size(), first = messagesIterator;
+                    if (first >= n) first = n > 0 ? n - 1 : 0;
+                    String r[5];
+                    for (int i = 0; i < 5; i++) r[i] = first + i < n ? rows[first + i] : String("");
+                    int last = first + 5 < n ? first + 5 : n;
+                    displayShow("MAIL " + String(n ? first + 1 : 0) + "-" + String(last) + "/" + String(n), r[0], r[1], r[2], r[3], r[4]);
                 }
                 break;
             case 50110:    // WINLINK: Downloaded Mails //
-                displayShow(" WINLINK>", "" , "  Read SavedMails(" + String(MSG_Utils::getNumWLNKMails()) + ")", "> Delete SavedMails", "" , lastLine);
+                displayShow(" WINLINK>", "" , "  Czytaj zapisane(" + String(MSG_Utils::getNumWLNKMails()) + ")", "> Usun zapisane", "" , lastLine);
                 break;
             case 50111:    // WINLINK: Downloaded Mails //
-                displayShow("WLNK DEL>", "", "  DELETE ALL MAILS?", "", "", " Confirm = LP or '>'");
+                displayShow("WLNK USUN>", "", "  USUNAC WSZYSTKIE?", "", "", " Potwierdz: dlugo/'>'");
                 break;
 
             case 5020:    // WINLINK: Read Mail //
-                displayShow("WLNK MENU>", "  Downloaded Mails", "> Read Mail    (R#)", "  Reply Mail   (Y#)", "  Forward Mail (F#)", lastLine);
+                displayShow("WLNK MENU>", "  Pobrane maile", "> Czytaj mail   (R#)", "  Odpowiedz     (Y#)", "  Przekaz mail  (F#)", MENU5("  Usun mail     (K#)"));
                 break;
             case 5021:
-                displayShow("WLNK READ>", "", "    READ MAIL N." + winlinkMailNumber, "", "", "<Back          Enter>");
+                displayShow("WLNK CZYTAJ>", "", "    CZYTAJ MAIL NR " + winlinkMailNumber, "", "", "<Wstecz        Enter>");
                 break;
 
             case 5030:    // WINLINK: Reply Mail //
-                displayShow("WLNK MENU>", "  Read Mail    (R#)", "> Reply Mail   (Y#)", "  Forward Mail (F#)", "  Delete Mail  (K#)", lastLine);
+                displayShow("WLNK MENU>", "  Czytaj mail   (R#)", "> Odpowiedz     (Y#)", "  Przekaz mail  (F#)", "  Usun mail     (K#)", MENU5("  Menu aliasow"));
                 break;
             case 5031:
-                displayShow("WLNK REPLY", "", "   REPLY MAIL N." + winlinkMailNumber , "", "", "<Back          Enter>");
+                displayShow("WLNK ODPOWIEDZ", "", "   ODPOWIEDZ NR " + winlinkMailNumber , "", "", "<Wstecz        Enter>");
                 break;
 
             case 5040:    // WINLINK: Foward Mail //
-                displayShow("WLNK MENU>", "  Reply Mail   (Y#)", "> Forward Mail (F#)", "  Delete Mail  (K#)", "  Alias Menu", lastLine);
+                displayShow("WLNK MENU>", "  Odpowiedz     (Y#)", "> Przekaz mail  (F#)", "  Usun mail     (K#)", "  Menu aliasow", MENU5("  Wyloguj"));
                 break;
             case 5041:    // WINLINK: Forward Mail //
-                displayShow("WLNK FORW>", "", "  FORWARD MAIL N." + winlinkMailNumber , "", "", "<Back          Enter>");
+                displayShow("WLNK PRZEKAZ>", "", "  PRZEKAZ MAIL NR " + winlinkMailNumber , "", "", "<Wstecz        Enter>");
                 break;
             case 5042:    // WINLINK: Forward Mail //
-                displayShow("WLNK FORW>", "  FORWARD MAIL N." + winlinkMailNumber , "To = " + winlinkAddressee, "", "", "<Back          Enter>");
+                displayShow("WLNK PRZEKAZ>", "  PRZEKAZ MAIL NR " + winlinkMailNumber , "Do = " + winlinkAddressee, "", "", "<Wstecz        Enter>");
                 break;
 
             case 5050:    // WINLINK: Delete Mail //
-                displayShow("WLNK MENU>", "  Forward Mail (F#)", "> Delete Mail  (K#)", "  Alias Menu", "  Log Out", lastLine);
+                displayShow("WLNK MENU>", "  Przekaz mail  (F#)", "> Usun mail     (K#)", "  Menu aliasow", "  Wyloguj", MENU5("  Napisz mail"));
                 break;
             case 5051:    // WINLINK: Delete Mail //
-                displayShow("WLNK DEL>", "", "   DELETE MAIL N."  + winlinkMailNumber, "", "", "<Back          Enter>");
+                displayShow("WLNK USUN>", "", "   USUN MAIL NR "  + winlinkMailNumber, "", "", "<Wstecz        Enter>");
                 break;
 
             case 5060:    // WINLINK: Alias Menu //
-                displayShow("WLNK MENU>", "  Delete Mail  (K#)", "> Alias Menu", "  Log Out", "  Write Mail", lastLine);
+                displayShow("WLNK MENU>", "  Usun mail     (K#)", "> Menu aliasow", "  Wyloguj", "  Napisz mail", MENU5("  Oczekujace maile"));
                 break;
             case 5061:    // WINLINK: Alias Menu : Create Alias //
-                displayShow("WLNK ALIAS", "> Create Alias" , "  Delete Alias ", "  List All Alias", "", lastLine);
+                displayShow("WLNK ALIAS", "> Utworz alias" , "  Usun alias ", "  Lista aliasow", "", lastLine);
                 break;
             case 50610:   // WINLINK: Alias Menu : Create Alias //
-                displayShow("WLNK ALIAS", "", "Write Alias to Create", "     -> " + winlinkAlias, "", "<Back          Enter>");
+                displayShow("WLNK ALIAS", "", "Alias do utworzenia", "     -> " + winlinkAlias, "", "<Wstecz        Enter>");
                 break;
             case 50611:   // WINLINK: Alias Menu : Create Alias //
-                displayShow("WLNK ALIAS", "", "      " + winlinkAlias + " =", winlinkAliasComplete, "", "<Back          Enter>");
+                displayShow("WLNK ALIAS", "", "      " + winlinkAlias + " =", winlinkAliasComplete, "", "<Wstecz        Enter>");
                 break;
             case 5062:    // WINLINK: Alias Menu : Delete Alias //
-                displayShow("WLNK ALIAS", "  Create Alias" , "> Delete Alias ", "  List All Alias", "", lastLine);
+                displayShow("WLNK ALIAS", "  Utworz alias" , "> Usun alias ", "  Lista aliasow", "", lastLine);
                 break;
             case 50620:   // WINLINK: Alias Menu : Delete Alias //
-                displayShow("WLNK ALIAS", "Write Alias to Delete", "", "     -> " + winlinkAlias, "", "<Back          Enter>");
+                displayShow("WLNK ALIAS", "Alias do usuniecia", "", "     -> " + winlinkAlias, "", "<Wstecz        Enter>");
                 break;
             case 5063:    // WINLINK: Alias Menu : List Alias//
-                displayShow("WLNK ALIAS", "  Create Alias" , "  Delete Alias ", "> List All Alias", "", lastLine);
+                displayShow("WLNK ALIAS", "  Utworz alias" , "  Usun alias ", "> Lista aliasow", "", lastLine);
                 break;
 
             case 5070:    // WINLINK: Log Out MAIL //
-                displayShow("WLNK MENU>", "  Alias Menu", "> Log Out", "  Write Mail", "  List Pend. Mails", lastLine);
+                displayShow("WLNK MENU>", "  Menu aliasow", "> Wyloguj", "  Napisz mail", "  Oczekujace maile", MENU5("  Pobrane maile"));
                 break;
 
             case 5080:    // WINLINK: WRITE MAIL //
-                displayShow("WLNK MENU>", "  Log Out", "> Write Mail", "  List Pend. Mails", "  Downloaded Mails", lastLine);
+                displayShow("WLNK MENU>", "  Wyloguj", "> Napisz mail", "  Oczekujace maile", "  Pobrane maile", MENU5("  Czytaj mail   (R#)"));
                 break;
             case 5081:    // WINLINK: WRITE MAIL: Addressee //
                 #ifdef HAS_TFT
                     #if defined(HELTEC_WIRELESS_TRACKER)
-                        displayShow("WLNK MAIL>", "   --- Send Mail to ---", "-> " + winlinkAddressee, "<Back               Enter>", "", "");
+                        displayShow("WLNK POCZTA>", "   --- Adresat ---", "-> " + winlinkAddressee, "<Wstecz             Enter>", "", "");
                     #else   // T-Deck?
-                        displayShow("WLNK MAIL>", "   --- Send Mail to ---", "-> " + winlinkAddressee, "<Back           Enter>", "", "");
+                        displayShow("WLNK POCZTA>", "   --- Adresat ---", "-> " + winlinkAddressee, "<Wstecz         Enter>", "", "");
                     #endif
                 #else
-                    displayShow("WLNK MAIL>", "--- Send Mail to ---", "-> " + winlinkAddressee, "", "", "<Back          Enter>");
+                    displayShow("WLNK POCZTA>", "--- Adresat ---", "-> " + winlinkAddressee, "", "", "<Wstecz        Enter>");
                 #endif
                 break;
             case 5082:    // WINLINK: WRITE MAIL: Subject //
                 #ifdef HAS_TFT
                     #if defined(HELTEC_WIRELESS_TRACKER)
-                        displayShow("WLNK MAIL>", "   --- Write Subject ---", "-> " + winlinkSubject, "<Back               Enter>", "", "");
+                        displayShow("WLNK POCZTA>", "   --- Temat ---", "-> " + winlinkSubject, "<Wstecz             Enter>", "", "");
                     #else   // T-Deck?
-                        displayShow("WLNK MAIL>", "   --- Write Subject ---", "-> " + winlinkSubject, "<Back           Enter>", "", "");
+                        displayShow("WLNK POCZTA>", "   --- Temat ---", "-> " + winlinkSubject, "<Wstecz         Enter>", "", "");
                     #endif
                 #else
-                    displayShow("WLNK MAIL>", "--- Write Subject ---", "-> " + winlinkSubject, "", "", "<Back          Enter>");
+                    displayShow("WLNK POCZTA>", "--- Temat ---", "-> " + winlinkSubject, "", "", "<Wstecz        Enter>");
                 #endif
                 break;
             case 5083:    // WINLINK: WRITE MAIL: Body //
                 if (winlinkBody.length() <= 67) {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WLNK MAIL>", "-- Body (Lenght =" + String(winlinkBody.length()) + ")", "-> " + winlinkBody, "<Clear Body         Enter>", "", "");
+                            displayShow("WLNK POCZTA>", "-- Tresc (dlugosc =" + String(winlinkBody.length()) + ")", "-> " + winlinkBody, "<Wyczysc            Enter>", "", "");
                         #else   // T-Deck
-                            displayShow("WLNK MAIL>", "-- Body (Lenght =" + String(winlinkBody.length()) + ")", "-> " + winlinkBody, "<Clear Body     Enter>", "", "");
+                            displayShow("WLNK POCZTA>", "-- Tresc (dlugosc =" + String(winlinkBody.length()) + ")", "-> " + winlinkBody, "<Wyczysc        Enter>", "", "");
                         #endif
                     #else
-                        displayShow("WLNK MAIL>", "-- Body (Lenght =" + String(winlinkBody.length()) + ")", "-> " + winlinkBody, "", "", "<Clear Body    Enter>");
+                        displayShow("WLNK POCZTA>", "-- Tresc (dlugosc =" + String(winlinkBody.length()) + ")", "-> " + winlinkBody, "", "", "<Wyczysc       Enter>");
                     #endif
                 } else {
                     #ifdef HAS_TFT
                         #if defined(HELTEC_WIRELESS_TRACKER)
-                            displayShow("WLNK MAIL>", "-- Body Too Long = " + String(winlinkBody.length()), "-> " + winlinkBody, "<Clear Body", "", "");
+                            displayShow("WLNK POCZTA>", "-- Za dluga tresc = " + String(winlinkBody.length()), "-> " + winlinkBody, "<Wyczysc", "", "");
                         #else   // T-Deck
-                            displayShow("WLNK MAIL>", "-- Body Too Long = " + String(winlinkBody.length()), "-> " + winlinkBody, "<Clear Body", "", "");
+                            displayShow("WLNK POCZTA>", "-- Za dluga tresc = " + String(winlinkBody.length()), "-> " + winlinkBody, "<Wyczysc", "", "");
                         #endif
                     #else
-                        displayShow("WLNK MAIL>", "-- Body Too Long = " + String(winlinkBody.length()), "-> " + winlinkBody, "", "", "<Clear Body");
+                        displayShow("WLNK POCZTA>", "-- Za dluga tresc = " + String(winlinkBody.length()), "-> " + winlinkBody, "", "", "<Wyczysc");
                     #endif
                 }
                 break;
             case 5084:    // WINLINK: WRITE MAIL: End Mail? //
-                displayShow("WLNK MAIL>", "", "> End Mail", "  1 More Line", "", "      Up/Down Select>");
+                displayShow("WLNK POCZTA>", "", "> Zakoncz mail", "  Jeszcze 1 linia", "", "    Gora/Dol Wybierz>");
                 break;
             case 5085:    // WINLINK: WRITE MAIL: One More Line(Body) //
-                displayShow("WLNK MAIL>", "", "  End Mail", "> 1 More Line", "", "      Up/Down Select>");
+                displayShow("WLNK POCZTA>", "", "  Zakoncz mail", "> Jeszcze 1 linia", "", "    Gora/Dol Wybierz>");
                 break;
 
                 // validar winlinkStatus = 0
                 // check si no esta logeado o si
 
 //////////
-            case 60:    // 6. Extras ---> Send Email with GPS info
-                displayShow(" EXTRAS>", "  Flashlight    (" + checkProcessActive(flashlight) + ")", "> Send Email(GPS)", "  Digipeater    (" + checkProcessActive(digipeaterActive) + ")", "  S.O.S.        (" + checkProcessActive(sosActive) + ")", lastLine);
+            case 60:    // 6. Extras ---> Send Email with GPS info / Digipeater / S.O.S. / Beacon + Comment / Flashlight
+            case 61:
+            case 62:
+            case 63:
+            case 64:
+            #ifdef HAS_GPSINFO
+            case 65:    // 14.11: Informacje GPS
+            #endif
+            #ifdef HAS_WIFIBT
+            case 66:    // 15.11: Analizator WiFi
+            case 67:    // 15.11: Analizator BT
+            #endif
+            #if defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+            case 68:    // 15.11: Dekoder ISM
+            case 69:    // MAPA
+            case 70:    // POCSAG
+            case 71:    // GLOS
+            case 72:    // WIDMO
+            #endif
+            #if defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+            case 73:    // 18.11 (uzytkownik): Radio70 z menu glownego do Dodatkow
+            #endif
+            #if defined(HAS_SSTV) && defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+            case 74:    // 18.11 (uzytkownik): SSTV
+            #endif
+            {
+                #if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
+                    const int n = 15;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70)
+                    const int n = 14;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+                    const int n = 13;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT)
+                    const int n = 8;
+                #elif defined(HAS_GPSINFO)
+                    const int n = 6;
+                #else
+                    const int n = 5;
+                #endif
+                auto item = [](int k) -> String {
+                    switch (k) {
+                        case 0:  return "Wyslij e-mail(GPS)";
+                        case 1:  return "Digipeater    (" + checkProcessActive(digipeaterActive) + ")";
+                        case 2:  return "S.O.S.        (" + checkProcessActive(sosActive) + ")";
+                        case 3:  return "Beacon+komentarz";
+                        case 4:  return "Latarka       (" + checkProcessActive(flashlight) + ")";
+                        case 6:  return "Analizator WiFi";
+                        case 7:  return "Analizator BT";
+                        case 8:  return "Dekoder ISM";
+                        case 9:  return "Mapa";
+                        case 10: return "Pocsag";
+                        case 11: return "Glos";
+                        case 12: return "Widmo";
+                        case 13: return "Radio70 (FM 70 cm)";
+                        case 14: return "SSTV (obrazy)";
+                        default: return "Informacje GPS";
+                    }
+                };
+                int cur = menuDisplay - 60;
+                displayShow(" DODATKI>", "  " + item((cur + n - 1) % n), "> " + item(cur), "  " + item((cur + 1) % n),
+                            "  " + item((cur + 2) % n), MENU5("  " + item((cur + 3) % n)));
                 break;
-            case 61:    // 6. Extras ---> Digipeater
-                displayShow(" EXTRAS>", "  Send Email(GPS)", "> Digipeater    (" + checkProcessActive(digipeaterActive) + ")", "  S.O.S.        (" + checkProcessActive(sosActive) + ")", "  Beacon(GPS)+Comment", lastLine);
-                break;
-            case 62:    // 6. Extras ---> S.O.S.
-                displayShow(" EXTRAS>", "  Digipeater    (" + checkProcessActive(digipeaterActive) + ")", "> S.O.S.        (" + checkProcessActive(sosActive) + ")", "  Beacon(GPS)+Comment", "  Flashlight    (" + checkProcessActive(flashlight) + ")", lastLine);
-                break;
-            case 63:    // 6. Extras ---> Beacon(GPS) + Comment
-                displayShow(" EXTRAS>", "  S.O.S.        (" + checkProcessActive(sosActive) + ")", "> Beacon(GPS)+Comment", "  Flashlight    (" + checkProcessActive(flashlight) + ")", "  Send Email(GPS)", lastLine);
-                break;
-            case 64:    // 6. Extras ---> Flashlight
-                displayShow(" EXTRAS>", "  Beacon(GPS)+Comment", "> Flashlight    (" + checkProcessActive(flashlight) + ")", "  Send Email(GPS)", "  Digipeater    (" + checkProcessActive(digipeaterActive) + ")", lastLine);
-                break;
+            }
 
             case 630:
                 if (keyDetected) {
                     if (messageText.length() <= 67) {
                         String lengthStr = (messageText.length() < 10) ? "0" + String(messageText.length()) : String(messageText.length());
-                        displayShow(" COMMENT>", "Send this Comment in", "the next GPS Beacon :", messageText, "", "<Back   (" + lengthStr + ")   Enter>");
+                        displayShow(" KOMENTARZ>", "Wyslij ten komentarz", "w nast. beaconie GPS:", messageText, "", "<Wstecz (" + lengthStr + ")   Enter>");
                     } else {
-                        displayShow(" COMMENT>", "Comment is too long! ", "Comment too long:" + messageText, "", "", "<Back   (" + String(messageText.length()) + ")>");
+                        displayShow(" KOMENTARZ>", "Za dlugi komentarz! ", "Za dlugi komentarz:" + messageText, "", "", "<Wstecz (" + String(messageText.length()) + ")>");
                     }
                 } else {
-                    displayShow(" COMMENT>", "No Keyboard Detected", "", "", "", lastLine);
+                    displayShow(" KOMENTARZ>", "Brak klawiatury", "", "", "", lastLine);
                 }
                 break;
 
 //////////
+            case 9200:  // 14.11: INFO ekranu glownego (klawisz I)
+                INFO_Screen::show(INFO_Screen::INFO_MAIN);
+                break;
             case 9000:  //  9. multiPress Menu ---> Turn ON WiFi AP
-                displayShow(" CONFIG>", "> Turn Tracker Off","  Config. WiFi AP",  "","",lastLine);
+                displayShow(" KONFIG>", "> Wylacz tracker","  Konfig. WiFi AP",  "","",lastLine);
                 break;
             case 9001:  //  9. multiPress Menu
-                displayShow(" CONFIG>", "  Turn Tracker Off","> Config. WiFi AP",  "","",lastLine);
+                displayShow(" KONFIG>", "  Wylacz tracker","> Konfig. WiFi AP",  "","",lastLine);
                 break;
 
 
 //////////
             case 0:       ///////////// MAIN MENU //////////////
                 String hdopState, firstRowMainMenu, secondRowMainMenu, thirdRowMainMenu, fourthRowMainMenu, fifthRowMainMenu, sixthRowMainMenu;
+                #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+                    mainCourseDeg = -1.0f;          // 15.11: strzalka kursu tylko gdy wiersz z kursem i ruch
+                #endif
 
                 firstRowMainMenu = currentBeacon->callsign;
                 if (Config.display.showSymbol) {
@@ -734,15 +1139,9 @@ namespace MENU_Utils {
                     fourthRowMainMenu = "";
                 } else {
                     const auto time_now = now();
-                    secondRowMainMenu = Utils::createDateString(time_now) + "   " + Utils::createTimeString(time_now);
-                    if (time_now % 10 < 5) {
-                        if (gps.satellites.value() == 0) {
-                            thirdRowMainMenu = "WAITING FOR GPS:";
-                        } else {
-                            thirdRowMainMenu = String(gps.location.lat(), 4);
-                            thirdRowMainMenu += " ";
-                            thirdRowMainMenu += String(gps.location.lng(), 4);
-                        }
+                    secondRowMainMenu = Utils::createDateString(Utils::toLocal(time_now)) + "   " + Utils::createTimeString(Utils::toLocal(time_now));
+                    if (time_now % 10 < 5 && gps.satellites.value() == 0) {     // 16.11 (uzytkownik): bez GPS jak dotad;
+                        thirdRowMainMenu = "CZEKAM NA GPS:";                     // z GPS tylko lokator (wspolrzedne sa wyzej)
                     } else {
                         thirdRowMainMenu = String(Utils::getMaidenheadLocator(gps.location.lat(), gps.location.lng(), 8));
                         thirdRowMainMenu += " LoRa[";
@@ -766,9 +1165,10 @@ namespace MENU_Utils {
                         hdopState = "+";
                     }
 
-                    if (gps.satellites.value() <= 9) thirdRowMainMenu += " ";
+                    const int sv = satsShown();                     // 16.11: prawdziwa liczba (GGA ucina do 12)
+                    if (sv <= 9) thirdRowMainMenu += " ";
                     if (gpsIsActive) {
-                        thirdRowMainMenu += String(gps.satellites.value());
+                        thirdRowMainMenu += String(sv);
                         thirdRowMainMenu += hdopState;
                     } else {
                         thirdRowMainMenu += "--";
@@ -799,6 +1199,10 @@ namespace MENU_Utils {
                     fourthRowMainMenu += fourthRowSpeed;
                     fourthRowMainMenu += "km/h  ";
                     fourthRowMainMenu += fourthRowCourse;
+                    #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+                        mainCourseRow = fourthRowMainMenu;      // 15.11: strzalka za stopniami (display.cpp)
+                        if (fourthRowCourse != "---") mainCourseDeg = (float)gps.course.deg();
+                    #endif
                     if (Config.telemetry.active && (time_now % 10 < 5) && wxModuleType != 0) {
                         fourthRowMainMenu = WX_Utils::readDataSensor(1);
                     }
@@ -820,14 +1224,14 @@ namespace MENU_Utils {
                 if (showHumanHeading) {
                     fifthRowMainMenu = GPS_Utils::getCardinalDirection(gps.course.deg());
                 } else {
-                    fifthRowMainMenu = "LAST Rx = ";
+                    fifthRowMainMenu = "OSTATNI Rx = ";
                     fifthRowMainMenu += MSG_Utils::getLastHeardTracker();
                 }
 
                 if (batteryConnected) {
                     String batteryVoltage = BATTERY_Utils::getBatteryInfoVoltage();
-                    #if defined(TTGO_T_Beam_V0_7) || defined(TTGO_LORA32_V2_1_GPS) || defined(TTGO_LORA32_V2_1_915_GPS) || defined(TTGO_LORA32_V2_1_TNC) || defined(TTGO_LORA32_V2_1_915_TNC) || defined(HELTEC_V2_GPS) || defined(HELTEC_V2_GPS_915) || defined(HELTEC_V2_TNC) || defined(HELTEC_V3_GPS) || defined(HELTEC_V3_TNC) || defined(HELTEC_V3_2_GPS) || defined(HELTEC_V3_2_TNC) || defined(HELTEC_WIRELESS_TRACKER) || defined(HELTEC_WSL_V3_GPS_DISPLAY) || defined(HELTEC_WSL_V3_TNC) || defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS) || defined(LIGHTTRACKER_PLUS_1_0) || defined(TTGO_LORA32_T3S3_V1_2_GPS) || defined(TTGO_T_BEAM_1W) || defined(Hydra_1W_LoRa_E22_400M30S_GPS)
-                        sixthRowMainMenu = "Battery: ";
+                    #if defined(TTGO_T_Beam_V0_7) || defined(TTGO_LORA32_V2_1_GPS) || defined(TTGO_LORA32_V2_1_915_GPS) || defined(TTGO_LORA32_V2_1_TNC) || defined(TTGO_LORA32_V2_1_915_TNC) || defined(HELTEC_V2_GPS) || defined(HELTEC_V2_GPS_915) || defined(HELTEC_V2_TNC) || defined(HELTEC_V3_GPS) || defined(HELTEC_V3_TNC) || defined(HELTEC_V3_2_GPS) || defined(HELTEC_V3_2_TNC) || defined(HELTEC_WIRELESS_TRACKER) || defined(HELTEC_WSL_V3_GPS_DISPLAY) || defined(HELTEC_WSL_V3_TNC) || defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_PRO) || defined(LIGHTTRACKER_PLUS_1_0) || defined(TTGO_LORA32_T3S3_V1_2_GPS) || defined(TTGO_T_BEAM_1W) || defined(Hydra_1W_LoRa_E22_400M30S_GPS)
+                        sixthRowMainMenu = "Bateria: ";
                         sixthRowMainMenu += batteryVoltage;
                         sixthRowMainMenu += "V   ";
                         sixthRowMainMenu += BATTERY_Utils::getPercentVoltageBattery(batteryVoltage.toFloat());
@@ -837,15 +1241,15 @@ namespace MENU_Utils {
                         String batteryCharge = POWER_Utils::getBatteryInfoCurrent();
                         #ifdef HAS_AXP192
                             if (batteryCharge.toInt() == 0) {
-                                sixthRowMainMenu = "Battery Charged ";
+                                sixthRowMainMenu = "Bateria pelna ";
                                 sixthRowMainMenu += batteryVoltage;
                                 sixthRowMainMenu += "V";
                             } else if (batteryCharge.toInt() > 0) {
                                 sixthRowMainMenu = "Bat: ";
                                 sixthRowMainMenu += batteryVoltage;
-                                sixthRowMainMenu += "V (charging)";
+                                sixthRowMainMenu += "V (laduje)";
                             } else {
-                                sixthRowMainMenu = "Battery ";
+                                sixthRowMainMenu = "Bateria ";
                                 sixthRowMainMenu += batteryVoltage;
                                 sixthRowMainMenu += "V ";
                                 sixthRowMainMenu += batteryCharge;
@@ -866,13 +1270,13 @@ namespace MENU_Utils {
                             if (POWER_Utils::isCharging() && batteryCharge != "100") {
                                 sixthRowMainMenu = "Bat: ";
                                 sixthRowMainMenu += String(batteryVoltage);
-                                sixthRowMainMenu += "V (charging)";
+                                sixthRowMainMenu += "V (laduje)";
                             } else if (!POWER_Utils::isCharging() && batteryCharge == "100") {
-                                sixthRowMainMenu = "Battery Charged ";
+                                sixthRowMainMenu = "Bateria pelna ";
                                 sixthRowMainMenu += String(batteryVoltage);
                                 sixthRowMainMenu += "V";
                             } else {
-                                sixthRowMainMenu = "Battery  ";
+                                sixthRowMainMenu = "Bateria  ";
                                 sixthRowMainMenu += String(batteryVoltage);
                                 sixthRowMainMenu += "V   ";
                                 sixthRowMainMenu += batteryCharge;
@@ -881,7 +1285,7 @@ namespace MENU_Utils {
                         #endif
                     #endif
                 } else {
-                    sixthRowMainMenu = "No Battery Connected";
+                    sixthRowMainMenu = "Brak baterii";
                 }
                 displayShow(firstRowMainMenu,
                             secondRowMainMenu,

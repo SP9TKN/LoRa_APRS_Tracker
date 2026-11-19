@@ -1,0 +1,17 @@
+SSTV receive DSP used by the T-Deck SSTV screen (src/sstv_utils.cpp).
+
+Origin:
+  - PicoSSTV by Jonathan P Dawson (dawsonjon) - https://github.com/dawsonjon/PicoSSTV - MIT License,
+    see LICENSE-DSP (copyright notices preserved in the source files).
+  - Taken from trail-mate modules/core_sstv (https://github.com/vicliu624/trail-mate, commit c32cca6),
+    which keeps the PicoSSTV MIT notices.
+
+Changes (SP9TKN, 2026-11-18):
+  - decode_sstv.cpp, decode_iq(): frequency scaling used a fixed 15000 Hz sample rate; now uses m_Fs
+    (the T-Deck audio path runs at 16 kHz).
+  - cordic.cpp: integer comparisons instead of float/double literals (q > 0.0f, q_32 >= 0.0) - same result,
+    no software double emulation per CORDIC step on ESP32-S3.
+  - decode_sstv.cpp/.h: sync detection delay (m_scale * m_Fs * 1.25 ms) computed once in the constructor
+    (m_sync_delay) instead of in double precision on every sample.
+  - decode_sstv.cpp/.h: force_start(mode, samples_since_sync) - start of line decoding forced by the caller
+    (mode and timing taken from the VIS header decoded in src/sstv_utils.cpp), so line 0 is not lost.

@@ -26,6 +26,10 @@ namespace JOYSTICK_Utils {
 
     void loop();
     void setup();
+    void direction(uint8_t d);          // 14.11: jeden ruch kulki (0 gora, 1 dol, 2 lewo, 3 prawo) - tez z dotyku
+    #ifdef DEV_DIAG
+        void diagDir(uint8_t d);        // test: ruch kulki do kolejki (0 gora, 1 dol, 2 lewo, 3 prawo) - ta sama droga co przerwanie
+    #endif
 
 }
 

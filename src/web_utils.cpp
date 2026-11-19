@@ -23,8 +23,20 @@
 #include "web_utils.h"
 #include "display.h"
 #include "utils.h"
+#ifdef HAS_MAP
+    #include "map_utils.h"                 // 16.11: eksport KML sladu GPS
+#endif
+#include <APRSPacketLib.h>
+#include <TinyGPS++.h>
+#include <TimeLib.h>                  // 17.11: czas w KML
+#include <vector>
+#ifdef HAS_SSTV
+    #include "sstv_utils.h"
+#endif
 
 extern Configuration               Config;
+extern TinyGPSPlus                 gps;
+extern uint8_t                     myBeaconsIndex;
 
 extern const char web_index_html[] asm("_binary_data_embed_index_html_gz_start");
 extern const char web_index_html_end[] asm("_binary_data_embed_index_html_gz_end");
@@ -56,7 +68,7 @@ namespace WEB_Utils {
     AsyncWebServer server(80);
 
     void handleNotFound(AsyncWebServerRequest *request) {
-        AsyncWebServerResponse *response = request->beginResponse(404, "text/plain", "Not found");
+        AsyncWebServerResponse *response = request->beginResponse(404, "text/plain", "Nie znaleziono");
         response->addHeader("Cache-Control", "max-age=3600");
         request->send(response);
     }
@@ -64,6 +76,170 @@ namespace WEB_Utils {
     void handleStatus(AsyncWebServerRequest *request) {
         request->send(200, "text/plain", "OK");
     }
+
+    #ifdef HAS_MAP
+    // 16.11 / 17.11 (uzytkownik): eksport KML przejechanej trasy GPS (bez punktow nadan LoRa). Odcinek = punkty bez
+    // skoku > 1 km. Odcinek z czasem UTC w kazdym punkcie = gx:Track (czas, wysokosc, predkosc, kurs, satelity, HDOP -
+    // w Google Earth suwak czasu i wykres), bez czasu = zwykla linia. Wysylane kawalkami (do 10000 punktow).
+    struct {
+        int     n, a, b, i, seg;        // punktow, biezacy odcinek [a, b), biezacy punkt, numer odcinka
+        uint8_t phase, sub;             // phase 0 naglowek, 1 odcinki, 2 koniec, 3 gotowe; sub = czesc odcinka
+        bool    track;                  // odcinek jako gx:Track (wszystkie punkty z czasem)
+        char    buf[1200];
+        int     len, pos;
+    } kml;
+
+    void kmlSegment() {                 // odcinek od kml.a: do skoku > 1 km; track = kazdy punkt ma czas UTC
+        MAP_Utils::TrackPoint p, q;
+        kml.b = kml.a;
+        kml.track = true;
+        if (!MAP_Utils::trackExportPoint(kml.a, p)) return;
+        kml.b = kml.a + 1;
+        if (!p.utc) kml.track = false;
+        while (kml.b < kml.n && MAP_Utils::trackExportPoint(kml.b, q)) {
+            const float dn = (q.la - p.la) * 0.111132f, de = (q.lo - p.lo) * 0.0711f;      // [m]
+            if (dn * dn + de * de >= 1.0e6f) break;
+            if (!q.utc) kml.track = false;
+            p = q;
+            kml.b++;
+        }
+    }
+
+    void kmlNext() {                    // nastepny kawalek tekstu do kml.buf (len 0 = tylko zmiana stanu)
+        kml.len = kml.pos = 0;
+        char* o = kml.buf;
+        const int cap = sizeof(kml.buf);
+        if (kml.phase == 0) {
+            kml.len = snprintf(o, cap,
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                "<kml xmlns=\"http://www.opengis.net/kml/2.2\" xmlns:gx=\"http://www.google.com/kml/ext/2.2\"><Document>\n"
+                "<name>Slad GPS %s</name>\n"
+                "<Style id=\"s\"><LineStyle><color>ff29ffad</color><width>4</width></LineStyle></Style>\n"
+                "<Schema id=\"d\">"
+                "<gx:SimpleArrayField name=\"predkosc\" type=\"float\"><displayName>Predkosc [km/h]</displayName></gx:SimpleArrayField>"
+                "<gx:SimpleArrayField name=\"kurs\" type=\"int\"><displayName>Kurs [st.]</displayName></gx:SimpleArrayField>"
+                "<gx:SimpleArrayField name=\"satelity\" type=\"int\"><displayName>Satelity</displayName></gx:SimpleArrayField>"
+                "<gx:SimpleArrayField name=\"hdop\" type=\"float\"><displayName>HDOP</displayName></gx:SimpleArrayField>"
+                "</Schema>\n",
+                Config.beacons[0].callsign.c_str());
+            kml.phase = 1;
+            kml.a = 0;
+            kml.sub = 0;
+            return;
+        }
+        if (kml.phase == 1) {
+            if (kml.sub == 0) {                             // poczatek odcinka
+                if (kml.a >= kml.n) {
+                    kml.phase = 2;
+                    return;
+                }
+                kmlSegment();
+                if (kml.b <= kml.a) {
+                    kml.phase = 2;
+                    return;
+                }
+                kml.seg++;
+                kml.i = kml.a;
+                kml.len = snprintf(o, cap, kml.track ?
+                    "<Placemark><name>Odcinek %d</name><styleUrl>#s</styleUrl><gx:Track><altitudeMode>clampToGround</altitudeMode>\n" :
+                    "<Placemark><name>Odcinek %d</name><styleUrl>#s</styleUrl><LineString><tessellate>1</tessellate><coordinates>\n",
+                    kml.seg);
+                kml.sub = kml.track ? 1 : 2;
+                return;
+            }
+            if (kml.i >= kml.b) {                           // koniec czesci odcinka
+                kml.i = kml.a;
+                if (!kml.track) {
+                    kml.len = snprintf(o, cap, "</coordinates></LineString></Placemark>\n");
+                    kml.a   = kml.b;
+                    kml.sub = 0;
+                    return;
+                }
+                switch (kml.sub) {
+                    case 1:  kml.sub = 2; return;           // po czasach: wspolrzedne
+                    case 2:  kml.len = snprintf(o, cap, "<ExtendedData><SchemaData schemaUrl=\"#d\"><gx:SimpleArrayData name=\"predkosc\">\n");
+                             kml.sub = 3; return;
+                    case 3:  kml.len = snprintf(o, cap, "</gx:SimpleArrayData><gx:SimpleArrayData name=\"kurs\">\n");
+                             kml.sub = 4; return;
+                    case 4:  kml.len = snprintf(o, cap, "</gx:SimpleArrayData><gx:SimpleArrayData name=\"satelity\">\n");
+                             kml.sub = 5; return;
+                    case 5:  kml.len = snprintf(o, cap, "</gx:SimpleArrayData><gx:SimpleArrayData name=\"hdop\">\n");
+                             kml.sub = 6; return;
+                    default: kml.len = snprintf(o, cap, "</gx:SimpleArrayData></SchemaData></ExtendedData></gx:Track></Placemark>\n");
+                             kml.a   = kml.b;
+                             kml.sub = 0;
+                             return;
+                }
+            }
+            int k = 0;
+            for (int m = 0; m < 16 && kml.i < kml.b; m++, kml.i++) {     // do 16 punktow naraz (< 70 znakow kazdy)
+                MAP_Utils::TrackPoint p;
+                if (!MAP_Utils::trackExportPoint(kml.i, p)) break;
+                switch (kml.sub) {
+                    case 1: {
+                        const time_t t = (time_t)p.utc;
+                        k += snprintf(o + k, cap - k, "<when>%04d-%02d-%02dT%02d:%02d:%02dZ</when>\n",
+                                      year(t), month(t), day(t), hour(t), minute(t), second(t));
+                        break;
+                    }
+                    case 2:
+                        if (kml.track) k += snprintf(o + k, cap - k, "<gx:coord>%.6f %.6f %d</gx:coord>\n",
+                                                     p.lo * 1e-6, p.la * 1e-6, p.alt == INT16_MIN ? 0 : (int)p.alt);
+                        else k += snprintf(o + k, cap - k, "%.6f,%.6f,0\n", p.lo * 1e-6, p.la * 1e-6);
+                        break;
+                    case 3:
+                        if (p.spd10 == 0xFFFF) k += snprintf(o + k, cap - k, "<gx:value></gx:value>\n");
+                        else k += snprintf(o + k, cap - k, "<gx:value>%.1f</gx:value>\n", p.spd10 / 10.0);
+                        break;
+                    case 4:
+                        if (p.crs == 0xFFFF) k += snprintf(o + k, cap - k, "<gx:value></gx:value>\n");
+                        else k += snprintf(o + k, cap - k, "<gx:value>%d</gx:value>\n", (int)((p.crs + 5) / 10) % 360);
+                        break;
+                    case 5:
+                        if (!p.sats) k += snprintf(o + k, cap - k, "<gx:value></gx:value>\n");
+                        else k += snprintf(o + k, cap - k, "<gx:value>%d</gx:value>\n", (int)p.sats);
+                        break;
+                    default:
+                        if (p.hdop10 == 255) k += snprintf(o + k, cap - k, "<gx:value></gx:value>\n");
+                        else k += snprintf(o + k, cap - k, "<gx:value>%.1f</gx:value>\n", p.hdop10 / 10.0);
+                        break;
+                }
+            }
+            kml.len = k;
+            return;
+        }
+        if (kml.phase == 2) {
+            kml.len = snprintf(o, cap, "</Document></kml>\n");
+            kml.phase = 3;
+        }
+    }
+
+    void handleTrackKml(AsyncWebServerRequest *request) {
+        kml.n = MAP_Utils::trackExportBegin();
+        kml.a = kml.b = kml.i = kml.seg = 0;
+        kml.phase = kml.sub = 0;
+        kml.len = kml.pos = 0;
+        AsyncWebServerResponse *response = request->beginChunkedResponse("application/vnd.google-earth.kml+xml",
+            [](uint8_t *out, size_t maxLen, size_t index) -> size_t {
+                size_t w = 0;
+                while (w < maxLen) {
+                    if (kml.pos >= kml.len) {
+                        if (kml.phase == 3) break;
+                        kmlNext();
+                        continue;
+                    }
+                    size_t c = (size_t)(kml.len - kml.pos);
+                    if (c > maxLen - w) c = maxLen - w;
+                    memcpy(out + w, kml.buf + kml.pos, c);
+                    kml.pos += c;
+                    w += c;
+                }
+                return w;
+            });
+        response->addHeader("Content-Disposition", "attachment; filename=\"slad_gps.kml\"");
+        request->send(response);
+    }
+    #endif
 
     void handleHome(AsyncWebServerRequest *request) {
 
@@ -90,14 +266,55 @@ namespace WEB_Utils {
         request->send(200, "application/json", fileContent);
     }
 
+    // 14.11: w trybie konfiguracji WWW tracker odbiera LoRa - ostatnie pakiety dla strony (/received-packets.json)
+    struct RxPacket {
+        uint32_t ms;
+        int      rssi;
+        float    snr;
+        String   text;
+    };
+    std::vector<RxPacket>   rxPackets;
+    SemaphoreHandle_t       rxLock          = nullptr;
+    volatile bool           beaconRequest   = false;
+
+    void addReceivedPacket(const String& text, int rssi, float snr) {
+        if (!rxLock) return;
+        xSemaphoreTake(rxLock, portMAX_DELAY);
+        rxPackets.push_back({millis(), rssi, snr, text});
+        if (rxPackets.size() > 30) rxPackets.erase(rxPackets.begin());
+        xSemaphoreGive(rxLock);
+    }
+
     void handleReceivedPackets(AsyncWebServerRequest *request) {
         JsonDocument data;
-
+        JsonArray arr = data.to<JsonArray>();
+        if (rxLock) {
+            xSemaphoreTake(rxLock, portMAX_DELAY);
+            for (int i = (int)rxPackets.size() - 1; i >= 0; i--) {
+                JsonObject o = arr.add<JsonObject>();
+                o["age"]    = (millis() - rxPackets[i].ms) / 1000;
+                o["rssi"]   = rxPackets[i].rssi;
+                o["snr"]    = rxPackets[i].snr;
+                o["packet"] = rxPackets[i].text;
+            }
+            xSemaphoreGive(rxLock);
+        }
         String buffer;
-
         serializeJson(data, buffer);
-
         request->send(200, "application/json", buffer);
+    }
+
+    // beacon na zadanie strony: wysylany z petli trybu WWW (radio nie w zadaniu serwera)
+    void serviceBeacon() {
+        if (!beaconRequest) return;
+        beaconRequest = false;
+        Beacon& b = Config.beacons[myBeaconsIndex];
+        String packet = APRSPacketLib::generateBase91GPSBeaconPacket(b.callsign, "APLRT1", Config.path, b.overlay,
+                            APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(), gps.location.lng(), gps.course.deg(), gps.speed.knots(),
+                                                               b.symbol, Config.sendAltitude, gps.altitude.feet(), false));
+        packet += b.comment;
+        LoRa_Utils::sendNewPacket(packet);
+        addReceivedPacket("TX: " + packet, 0, 0);
     }
 
     void handleWriteConfiguration(AsyncWebServerRequest *request) {
@@ -271,28 +488,37 @@ namespace WEB_Utils {
             ESP.restart();
         } else {
             Serial.println("Error saving configuration!");
-            String errorPage = "<!DOCTYPE html><html><head><title>Error</title></head><body>";
-            errorPage += "<h1>Configuration Error:</h1>";
-            errorPage += "<p>Couldn't save new configuration. Please try again.</p>";
-            errorPage += "<a href='/'>Back</a></body></html>";
+            String errorPage = "<!DOCTYPE html><html lang=\"pl\"><head><meta charset=\"utf-8\"><title>Błąd</title></head><body>";
+            errorPage += "<h1>Błąd konfiguracji</h1>";
+            errorPage += "<p>Nie udało się zapisać nowej konfiguracji. Spróbuj ponownie.</p>";
+            errorPage += "<a href='/'>Wróć</a></body></html>";
 
-            AsyncWebServerResponse *response = request->beginResponse(500, "text/html", errorPage);
+            AsyncWebServerResponse *response = request->beginResponse(500, "text/html; charset=utf-8", errorPage);
             request->send(response);
         }
     }
 
     void handleAction(AsyncWebServerRequest *request) {
+        if (!request->hasParam("type")) {          // 14.11: bez parametru byl restart (pusty wskaznik)
+            request->send(400, "text/plain", "Brak parametru type");
+            return;
+        }
         String type = request->getParam("type", false)->value();
 
         if (type == "send-beacon") {
-            //lastBeaconTx = 0;
-
-            request->send(200, "text/plain", "Beacon will be sent in a while");
+            if (APRSPacketLib::checkNocall(Config.beacons[myBeaconsIndex].callsign)) {
+                request->send(200, "text/plain; charset=utf-8", "Najpierw ustaw swój znak (teraz jest NOCALL)");
+            } else if (!gps.location.isValid() || gps.location.age() > 10000) {
+                request->send(200, "text/plain; charset=utf-8", "Brak fixa GPS – beacon nie został wysłany");
+            } else {
+                beaconRequest = true;
+                request->send(200, "text/plain; charset=utf-8", "Beacon zaraz zostanie wysłany");
+            }
         } else if (type == "reboot") {
             displayToggle(false);
             ESP.restart();
         } else {
-            request->send(404, "text/plain", "Not Found");
+            request->send(404, "text/plain", "Nie znaleziono");
         }
     }
 
@@ -325,7 +551,8 @@ namespace WEB_Utils {
     void setup() {
         server.on("/", HTTP_GET, handleHome);
         server.on("/status", HTTP_GET, handleStatus);
-        //server.on("/received-packets.json", HTTP_GET, handleReceivedPackets);
+        if (!rxLock) rxLock = xSemaphoreCreateMutex();
+        server.on("/received-packets.json", HTTP_GET, handleReceivedPackets);
         server.on("/configuration.json", HTTP_GET, handleReadConfiguration);
         server.on("/configuration.json", HTTP_POST, handleWriteConfiguration);
         server.on("/action", HTTP_POST, handleAction);
@@ -334,6 +561,12 @@ namespace WEB_Utils {
         server.on("/bootstrap.css", HTTP_GET, handleBootstrapStyle);
         server.on("/bootstrap.js", HTTP_GET, handleBootstrapScript);
         server.on("/favicon.png", HTTP_GET, handleFavicon);
+        #ifdef HAS_MAP
+            server.on("/slad.kml", HTTP_GET, handleTrackKml);     // 16.11: eksport KML przejechanej trasy
+        #endif
+        #ifdef HAS_SSTV
+            SSTV_Utils::webRoutes(server);          // 18.11: /sstv - obrazy do nadania SSTV (karta albo pamiec)
+        #endif
 
         server.onNotFound(handleNotFound);
 

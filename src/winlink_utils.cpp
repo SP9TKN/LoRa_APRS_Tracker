@@ -63,7 +63,7 @@ namespace WINLINK_Utils {
             for (char c : winlinkInteger) {
                 int digit = c - '0';                                            // Convert '0'-'9' to 0-9
                 if (digit < 1 || digit > Config.winlink.password.length()) {    // Ensure valid range
-                    displayShow(" WINLINK", "", "PASS Length<REQUIRED", "", "", "", 2000);
+                    displayShow(" WINLINK", "", "Haslo za krotkie!", "", "", "", 2000);
                     challengeAnswer += Config.winlink.password[0];
                 } else {
                     challengeAnswer += Config.winlink.password[digit - 1];      // Adjust for 1-based indexing
@@ -84,7 +84,7 @@ namespace WINLINK_Utils {
 
     void login() {
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Winlink","---> Start Login");
-        displayShow(" WINLINK", "" , "Login Initiation ...", "", "" , "<Back");
+        displayShow(" WINLINK", "" , "Logowanie ...", "", "" , "<Wstecz");
         if (winlinkStatus == 5) {
             menuDisplay = 5000;
         } else {

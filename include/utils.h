@@ -32,7 +32,15 @@ namespace Utils {
     void    checkDisplayEcoMode();
     String  getSmartBeaconState();
     void    checkFlashlight();
+    void    checkSos();                 // S.O.S.: alarm co 60 s (14.11)
     void    i2cScannerForPeripherals();
+    // 15.11 (uzytkownik): czas UTC albo PL (CET/CEST, zmiana zima/lato sama) - Konfiguracja > Czas, wspolny dla
+    // ekranu glownego, naglowka, POCSAG, mapy, WIDMA, ISM, Informacji GPS
+    bool        timePL();
+    void        setTimePL(bool on);
+    time_t      toLocal(time_t utc);    // UTC -> wybrany czas
+    const char* tzName();               // "PL" / "UTC"
+    String      clockTimeStr();         // 16.11: "14:32 PL" / "14:32 UTC" (pasek mapy i dekodera ISM, pod nim data)
 
 }
 

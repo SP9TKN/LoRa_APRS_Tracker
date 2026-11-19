@@ -24,10 +24,14 @@
 
 void displaySetup();
 void displayToggle(bool toggle);
+void flashlightScreen(bool on);     // 14.11: latarka z ekranu (T-Deck)
+void touchCalibScreen(int16_t x, int16_t y, const String& l1, const String& l2);   // 14.11: celownik kalibracji (x < 0: sam napis)
+uint32_t displayTimeoutMs();     // czas wygaszania ekranu w trybie ECO (Config.display.timeout, s)
 
 void displayShow(const String& header, const String& line1, const String& line2, int wait = 0);
 void displayShow(const String& header, const String& line1, const String& line2, const String& line3, const String& line4, const String& line5, int wait = 0);
 
 void startupScreen(uint8_t index, const String& version);
+void startupScreenHold(uint32_t minMs);
 
 #endif

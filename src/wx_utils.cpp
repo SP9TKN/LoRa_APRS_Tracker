@@ -97,7 +97,7 @@ namespace WX_Utils {
                         }
                     }
                     if (!wxModuleFound) {
-                        displayShow("ERROR", "BME/BMP sensor active", "but no sensor found...", 2000);
+                        displayShow("BLAD", "Czujnik BME/BMP wl.", "ale go nie znaleziono", 2000);
                         logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "BME", " BME/BMP sensor Active in config but not found! Check Wiring");
                     } else {
                         switch (wxModuleType) {

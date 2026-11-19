@@ -16,6 +16,9 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "board_pinout.h"
+#ifndef HAS_EPAPER   // T-Deck Pro: src/display_epaper.cpp
+
 #include <logger.h>
 #include <Wire.h>
 #include "custom_characters.h"
@@ -24,7 +27,10 @@
 #include "station_utils.h"
 #include "board_pinout.h"
 #include "display.h"
+#include "keyboard_utils.h"
 #include "TimeLib.h"
+#include "utils.h"              // 15.11: czas UTC / PL
+#include "build_date.h"         // BUILD_DATE_PL (tools/build_date.py przed kompilacja)
 
 
 #ifdef HAS_TFT
@@ -86,6 +92,9 @@ extern Configuration    Config;
 extern Beacon           *currentBeacon;
 extern int              menuDisplay;
 extern bool             bluetoothConnected;
+extern bool             sosActive;
+extern bool             flashlight;
+extern uint32_t         refreshDisplayTime;
 
 const char* symbolArray[]     = { "[", ">", "j", "b", "<", "s", "u", "R", "v", "(", ";", "-", "k",
                                 "C", "a", "Y", "O", "'", "=", "y", "U", "p", "_", ")"};
@@ -161,7 +170,7 @@ extern logging::Logger logger;
         sprite.setTextSize(smallSizeFont);
         sprite.setTextColor(TFT_WHITE, redColor);
         sprite.drawString(topHeader1_1, 258, 5);
-        sprite.drawString("UTC:" + topHeader1_2, 246, 15);
+        sprite.drawString(String(Utils::tzName()) + ":" + topHeader1_2, Utils::timePL() ? 252 : 246, 15);
 
         sprite.fillRect(0, 38, 320, 2, redColorDark);
 
@@ -171,6 +180,11 @@ extern logging::Logger logger;
         sprite.setTextColor(TFT_WHITE, greyColor);
         sprite.drawString(topHeader2, 8, 44);
         sprite.fillRect(0, 60, 320, 2, greyColorDark);
+        if (sosActive) {                        // 14.11: S.O.S. wlaczone - wyrazny znak na kazdym ekranie trackera
+            sprite.fillRect(266, 42, 54, 18, TFT_RED);
+            sprite.setTextColor(TFT_WHITE, TFT_RED);
+            sprite.drawString("SOS", 275, 44);
+        }
     }
 
     void draw_T_DECK_MenuButtons(int menu) {
@@ -294,6 +308,9 @@ void displaySetup() {
 }
 
 void displayToggle(bool toggle) {
+    #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+        KEYBOARD_Utils::keyboardLightFollow(toggle);    // podswietlenie klawiatury gasnie i wraca z ekranem
+    #endif
     if (toggle) {
         #ifdef HAS_TFT
             analogWrite(TFT_BL, screenBrightness);
@@ -317,7 +334,48 @@ void displayToggle(bool toggle) {
     }
 }
 
+bool touchCalibActive = false;              // 14.11: kalibracja dotyku - ekrany trackera wstrzymane
+
+void touchCalibScreen(int16_t x, int16_t y, const String& l1, const String& l2) {
+    #ifdef HAS_TFT
+        sprite.fillSprite(TFT_BLACK);
+        sprite.setTextFont(0);
+        sprite.setTextSize(1);
+        sprite.setTextColor(TFT_WHITE, TFT_BLACK);
+        sprite.drawString(l1, 160 - l1.length() * 3, 108);
+        sprite.setTextColor(0xBDF7, TFT_BLACK);
+        sprite.drawString(l2, 160 - l2.length() * 3, 124);
+        if (x >= 0) {
+            sprite.drawFastHLine(x - 14, y, 29, TFT_WHITE);
+            sprite.drawFastVLine(x, y - 14, 29, TFT_WHITE);
+            sprite.drawCircle(x, y, 7, 0xF800);
+        }
+        sprite.pushSprite(0, 0);
+    #endif
+}
+
+void flashlightScreen(bool on) {         // 14.11: bialy ekran na pelnej jasnosci; po zgaszeniu ekran trackera od razu
+    #if defined(SCREEN_FLASHLIGHT) && defined(HAS_TFT)
+        if (on) {
+            analogWrite(TFT_BL, 255);
+            sprite.fillSprite(TFT_WHITE);
+            sprite.setTextFont(0);
+            sprite.setTextSize(1);
+            sprite.setTextColor(0x8410, TFT_WHITE);
+            sprite.drawString("LATARKA - dowolny klawisz wylacza", 61, 226);
+            sprite.pushSprite(0, 0);
+        } else {
+            analogWrite(TFT_BL, screenBrightness);
+            refreshDisplayTime = 0;
+        }
+    #endif
+}
+
 void displayShow(const String& header, const String& line1, const String& line2, int wait) {
+    #ifdef SCREEN_FLASHLIGHT
+        if (flashlight) return;             // latarka swieci: nic jej nie zamazuje
+    #endif
+    if (touchCalibActive) return;           // kalibracja dotyku na ekranie
     #ifdef HAS_TFT
         #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
             draw_T_DECK_Top();
@@ -404,6 +462,29 @@ void displayShow(const String& header, const String& line1, const String& line2,
     #endif
 }
 
+#if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+float   mainCourseDeg   = -1.0f;        // 15.11: kurs GPS na ekranie glownym (menu_utils), < 0 = bez strzalki
+String  mainCourseRow   = "";           // wiersz z kursem (strzalka za nim, gdy wiersz nie zostal podmieniony)
+
+static void drawLockIcon(int x, int y, uint16_t col) {     // 15.11: klodka 12x14 (blokada klawiatury)
+    sprite.drawRoundRect(x + 2, y, 8, 11, 4, col);         // palak
+    sprite.drawRoundRect(x + 3, y + 1, 6, 9, 3, col);
+    sprite.fillRoundRect(x, y + 6, 12, 8, 2, col);         // korpus
+    sprite.fillRect(x + 5, y + 8, 2, 4, TFT_BLACK);        // dziurka od klucza
+}
+
+static void drawCourseArrow(int cx, int cy, float deg, uint16_t col) {    // 15.11: strzalka kursu (gora = polnoc)
+    const float a = deg * DEG_TO_RAD, s = sinf(a), c = cosf(a);
+    const int tx = cx + (int)lroundf(7 * s), ty = cy - (int)lroundf(7 * c);   // grot
+    const int bx = cx - (int)lroundf(7 * s), by = cy + (int)lroundf(7 * c);   // ogon
+    const int hx = cx + (int)lroundf(1 * s), hy = cy - (int)lroundf(1 * c);   // podstawa grotu
+    const int px = (int)lroundf(5 * c), py = (int)lroundf(5 * s);            // w poprzek
+    sprite.fillTriangle(tx, ty, hx + px, hy + py, hx - px, hy - py, col);
+    sprite.drawLine(bx, by, hx, hy, col);
+    sprite.drawLine(bx + (int)lroundf(c), by + (int)lroundf(s), hx + (int)lroundf(c), hy + (int)lroundf(s), col);
+}
+#endif
+
 #ifndef HELTEC_WSL_V3_TNC
 void drawSymbol(int symbolIndex, bool bluetoothActive) {
     const uint8_t *bitMap = symbolsAPRS[symbolIndex];
@@ -422,6 +503,10 @@ void drawSymbol(int symbolIndex, bool bluetoothActive) {
 #endif
 
 void displayShow(const String& header, const String& line1, const String& line2, const String& line3, const String& line4, const String& line5, int wait) {
+    #ifdef SCREEN_FLASHLIGHT
+        if (flashlight) return;             // latarka swieci: nic jej nie zamazuje
+    #endif
+    if (touchCalibActive) return;           // kalibracja dotyku na ekranie
     #ifdef HAS_TFT
         #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
             draw_T_DECK_Top();
@@ -433,6 +518,10 @@ void displayShow(const String& header, const String& line1, const String& line2,
 
             for (int i = 0; i < 6; i++) {
                 String text = *lines[i];
+                // 15.11 (uzytkownik): strzalka kursu za stopniami (wiersz A=... km/h kurs, gdy jade)
+                const bool arrow = menuDisplay == 0 && mainCourseDeg >= 0.0f && text.length() > 0 &&
+                                   text.length() < maxLineLength && text == mainCourseRow;
+                const int rowY = yLineOffset;
                 if (text.length() > 0) {
                     while (text.length() > 0) {
                         String chunk = text.substring(0, maxLineLength);
@@ -444,11 +533,12 @@ void displayShow(const String& header, const String& line1, const String& line2,
                     sprite.drawString(text, 3, yLineOffset);
                     yLineOffset += lineSpacing;
                 }
+                if (arrow) drawCourseArrow(35 + (*lines[i]).length() * 12 + 10, rowY + 7, mainCourseDeg, TFT_CYAN);
             }
 
-            drawButton(30,  210, 80, 28, "Send", 1);
+            drawButton(30,  210, 80, 28, "Wyslij", 1);
             drawButton(125, 210, 80, 28, "Menu", 0);
-            drawButton(220, 210, 80, 28, "Exit", 2);
+            drawButton(220, 210, 80, 28, "Wyjdz", 2);
         #endif
         #if defined(HELTEC_WIRELESS_TRACKER)
             sprite.fillSprite(TFT_BLACK);
@@ -502,6 +592,10 @@ void displayShow(const String& header, const String& line1, const String& line2,
                     drawSymbol(symbol, true);
                 }
             }
+        #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+            if (menuDisplay == 0 && KEYBOARD_Utils::keyLocked())       // 15.11: klodka przed symbolem (B = blokada)
+                drawLockIcon(262, 70, KEYBOARD_Utils::lockHint() ? TFT_RED : TFT_YELLOW);
+        #endif
         sprite.pushSprite(0,0);
     #elif !defined(HELTEC_WSL_V3_TNC)
         const String* const lines[] = {&line1, &line2, &line3, &line4, &line5};
@@ -561,6 +655,13 @@ void displayShow(const String& header, const String& line1, const String& line2,
     #endif
 }
 
+uint32_t splashStartMs = 0;
+
+void startupScreenHold(uint32_t minMs) {        // ekran startowy widoczny co najmniej minMs (start trwa w tle)
+    uint32_t shown = millis() - splashStartMs;
+    if (splashStartMs && shown < minMs) delay(minMs - shown);
+}
+
 void startupScreen(uint8_t index, const String& version) {
     String workingFreq = "    LoRa Freq [";
     switch (index) {
@@ -569,7 +670,13 @@ void startupScreen(uint8_t index, const String& version) {
         case 2: workingFreq += "UK]"; break;
         case 3: workingFreq += "US]"; break;
     }
-    displayShow(" LoRa APRS", "      (TRACKER)", workingFreq, "", "", "  CA2RXU  " + version, 4000);
+    #ifdef HAS_POCSAG
+        displayShow(" LoRa APRS (TRACKER)", workingFreq, "  + POCSAG + GLOS", "  + WIDMO + ISM", "  + SONDA + MAPA",
+                    String("CA2RXU/SP9TKN ") + BUILD_DATE_PL, 0);       // 14.11: autorzy + data ostatniej kompilacji
+    #else
+        displayShow(" LoRa APRS", "      (TRACKER)", workingFreq, "", "", "  CA2RXU  " + version, 0);
+    #endif
+    splashStartMs = millis();                   // zamiast 4 s czekania: ekran stoi, a tracker startuje dalej
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "RichonGuzman (CA2RXU) --> LoRa APRS Tracker/Station");
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Version: %s", version);
 }
@@ -581,3 +688,62 @@ String fillMessageLine(const String& line, const int& length) {
     }
     return completeLine;
 }
+
+#ifdef HAS_TFT
+    // ekrany POCSAG (tft_canvas.cpp) rysuja we wspolnym buforze sprite (bez drugiego bufora 150 KB)
+    uint16_t* displayFrameBuffer(int& w, int& h) {
+        w = sprite.width();
+        h = sprite.height();
+        return (uint16_t*)sprite.getPointer();
+    }
+
+    // T-Deck Plus w trybie POCSAG: ruch radia na wspolnej szynie SPI wytracal kontroler TFT ze stanu
+    // (obraz przestawal sie zmieniac). Przed kazdym obrazem przywracamy stan ST7789 i wymuszamy okno.
+    void displayRecover() {
+        tft.writecommand(0x11);         // SLPOUT
+        delay(5);
+        tft.writecommand(0x13);         // NORON (bez trybu czesciowego)
+        tft.writecommand(0x38);         // IDMOFF
+        tft.writecommand(0x3A);         // COLMOD: 16 bit
+        tft.writedata(0x55);
+        #ifdef TFT_INVERSION_ON
+            tft.writecommand(0x21);     // INVON
+        #endif
+        tft.writecommand(0x29);         // DISPON
+        tft.setRotation(Config.display.turn180 ? 3 : 1);   // MADCTL i kasowanie zapamietanego okna
+    }
+
+    void displayPushFrame() {
+        displayRecover();
+        sprite.pushSprite(0, 0);
+    }
+
+    // GLOS: odliczanie w czasie nagrywania - tylko maly prostokat (pelny ekran po SPI psul probki mikrofonu)
+    void displayNop() {                 // 15.11: puste polecenie ST7789 (NOP) - pierwszy zapis po radiu na wspolnej szynie
+        tft.writecommand(0x00);         // SPI potrafi zgubic; przepada wtedy NOP, nie wiersz obrazu (duch suwaka ISM)
+    }
+
+    // 16.11 (uzytkownik: "po T czasem czarny ekran i nic sie nie dzieje"): ekran i radio na jednej szynie SPI, a zapis
+    // po radiu potrafi sie przeklamac - bajt odczytany jako DISPOFF (0x28) albo SLPIN (0x10) gasi obraz, tracker dziala
+    // dalej (wyglada jak zwiecha). DISPON przy kazdym obrazie ISM, SLPOUT+DISPON po klawiszu i przy wyjsciu z ISM.
+    void displayDispOn() {
+        tft.writecommand(0x29);         // DISPON (wlaczony ekran: bez skutku)
+    }
+
+    void displayWake() {
+        tft.writecommand(0x11);         // SLPOUT (obudzony: bez skutku), nastepne polecenie po >= 5 ms
+        delay(5);
+        tft.writecommand(0x29);
+    }
+
+    void displayPushRegion(int x, int y, int w, int h) {
+        sprite.pushSprite(x, y, x, y, w, h);
+    }
+#endif
+
+// tryb POCSAG: wygaszanie ekranu przy ECO po tym samym czasie co tracker (checkDisplayEcoMode)
+uint32_t displayTimeoutMs() {
+    return (uint32_t)Config.display.timeout * 1000UL;
+}
+
+#endif  // HAS_EPAPER

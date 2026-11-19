@@ -2,38 +2,91 @@
 
 let currentSettings = null;
 
+function settingsJson() {
+    return JSON.stringify(currentSettings);
+}
+
+// Download: a real file via Blob (a detached link with a data: URL does nothing in Firefox and in the
+// phone's WiFi login window). The JSON also lands in the text box, so it can always be copied by hand.
 function backupSettings() {
-    const data =
-        "data:text/json;charset=utf-8," +
-        encodeURIComponent(JSON.stringify(currentSettings));
-    const a = document.createElement("a");
-    a.setAttribute("href", data);
-    a.setAttribute("download", "TrackerConfigurationBackup.json");
-    a.click();
+    if (!currentSettings) {
+        alert("Konfiguracja jeszcze się nie wczytała");
+        return;
+    }
+    const json = settingsJson();
+    document.getElementById("backup-text").value = json;
+    try {
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "TrackerConfigurationBackup.json";
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            URL.revokeObjectURL(url);
+            a.remove();
+        }, 1000);
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+// Restore: fills the form and saves it to the tracker (before it only filled the form, without saving)
+function restoreFromText(text) {
+    let data;
+    try {
+        data = JSON.parse(text);
+    } catch (err) {
+        alert("To nie jest poprawny plik JSON: " + err.message);
+        return;
+    }
+    if (!data || !Array.isArray(data.beacons) || !Array.isArray(data.lora)) {
+        alert("To nie jest konfiguracja LoRa APRS Trackera");
+        return;
+    }
+    loadSettings(data);
+    if (confirm("Konfiguracja wczytana do formularza. Zapisać ją teraz w trackerze?")) {
+        if (form.requestSubmit) {
+            form.requestSubmit();
+        } else {
+            form.querySelector("button[type=submit]").click();
+        }
+    }
 }
 
 document.getElementById("backup").onclick = backupSettings;
 
+const restoreFileInput = document.querySelector("input[type=file]");
+
 document.getElementById("restore").onclick = function (e) {
     e.preventDefault();
-
-    document.querySelector("input[type=file]").click();
+    restoreFileInput.value = "";
+    restoreFileInput.click();
 };
 
-document.querySelector("input[type=file]").onchange = function () {
-    const files = document.querySelector("input[type=file]").files;
-
+restoreFileInput.onchange = function () {
+    const files = restoreFileInput.files;
     if (!files.length) return;
-
-    const file = files.item(0);
-
     const reader = new FileReader();
-    reader.readAsText(file);
-    reader.onload = () => {
-        const data = JSON.parse(reader.result);
+    reader.onload = () => restoreFromText(String(reader.result));
+    reader.onerror = () => alert("Nie można odczytać pliku");
+    reader.readAsText(files.item(0));
+};
 
-        loadSettings(data);
-    };
+document.getElementById("backup-show").onclick = function () {
+    if (!currentSettings) {
+        alert("Konfiguracja jeszcze się nie wczytała");
+        return;
+    }
+    const box = document.getElementById("backup-text");
+    box.value = settingsJson();
+    box.select();
+};
+
+document.getElementById("restore-text").onclick = function () {
+    restoreFromText(document.getElementById("backup-text").value);
 };
 
 function fetchSettings() {
@@ -46,7 +99,7 @@ function fetchSettings() {
         .catch((err) => {
             console.error(err);
 
-            alert(`Failed to load configuration`);
+            alert(`Nie udało się wczytać konfiguracji`);
         });
 }
 
@@ -74,9 +127,9 @@ function loadSettings(settings) {
                             name="beacons.${index}.callsign" 
                             id="beacons.${index}.callsign" 
                             required
-                            value="${beacons.callsign}"
+                            value="${beacons.callsign ?? ''}"
                             oninput="this.value = this.value.toUpperCase();">
-                        <label for="beacons.${index}.callsign">Callsign</label>
+                        <label for="beacons.${index}.callsign">Znak</label>
                     </div>
                     <div class="form-floating col-4 col-md-2">
                         <input 
@@ -84,7 +137,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.symbol" 
                             id="beacons.${index}.symbol" 
-                            value="${beacons.symbol}">
+                            value="${beacons.symbol ?? ''}">
                         <label for="beacons.${index}.symbol">Symbol</label>
                     </div>
                     <div class="form-floating col-4 col-md-2">
@@ -93,8 +146,8 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.overlay" 
                             id="beacons.${index}.overlay" 
-                            value="${beacons.overlay}">
-                        <label for="beacons.${index}.overlay">Overlay</label>
+                            value="${beacons.overlay ?? ''}">
+                        <label for="beacons.${index}.overlay">Nakładka</label>
                     </div>
                     <div class="form-floating col-4 col-md-2">
                         <input 
@@ -102,7 +155,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.micE" 
                             id="beacons.${index}.micE" 
-                            value="${beacons.micE}">
+                            value="${beacons.micE ?? ''}">
                         <label for="beacons.${index}.micE">Mic-E</label>
                     </div>
                 </div>
@@ -113,8 +166,8 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.comment" 
                             id="beacons.${index}.comment" 
-                            value="${beacons.comment}">
-                        <label for="beacons.${index}.comment">Comment</label>
+                            value="${beacons.comment ?? ''}">
+                        <label for="beacons.${index}.comment">Komentarz</label>
                     </div>
                 </div>
                 <div class="row g-2 mb-2">
@@ -128,7 +181,7 @@ function loadSettings(settings) {
                                 value="1" 
                                 ${beacons.smartBeaconActive ? 'checked' : ''}>
                             <label class="form-check-label" for="beacons.${index}.smartBeaconActive">
-                                Smart Beacon Active
+                                Smart Beacon
                             </label>
                         </div>
                     </div>
@@ -142,18 +195,18 @@ function loadSettings(settings) {
                                 value="1"
                                 ${beacons.gpsEcoMode ? 'checked' : ''}>
                             <label class="form-check-label" for="beacons.${index}.gpsEcoMode">
-                                GPS Eco Mode
+                                Tryb ECO GPS
                             </label>
                         </div>
                     </div>
                 </div>
                 <div class="row g-2 mb-2">
                     <div class="col-12 col-md-6">
-                        <label for="beacons.${index}.smartBeaconSetting" class="form-label"><small>Smart Beacon Setting</small></label>
+                        <label for="beacons.${index}.smartBeaconSetting" class="form-label"><small>Ustawienie Smart Beacon</small></label>
                         <select name="beacons.${index}.smartBeaconSetting" id="beacons.${index}.smartBeaconSetting" class="form-control">
-                            <option value="0" ${beacons.smartBeaconSetting == 0 ? 'selected' : ''}>Human/Runner (Slow Speed)</option>
-                            <option value="1" ${beacons.smartBeaconSetting == 1 ? 'selected' : ''}>Bicycle (Mid Speed)</option>
-                            <option value="2" ${beacons.smartBeaconSetting == 2 ? 'selected' : ''}>Car/Motorcycle (Fast Speed)</option>
+                            <option value="0" ${beacons.smartBeaconSetting == 0 ? 'selected' : ''}>Pieszo / bieg (wolno)</option>
+                            <option value="1" ${beacons.smartBeaconSetting == 1 ? 'selected' : ''}>Rower (średnio)</option>
+                            <option value="2" ${beacons.smartBeaconSetting == 2 ? 'selected' : ''}>Samochód / motocykl (szybko)</option>
                         </select>
                     </div>
                 </div>
@@ -164,7 +217,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.status" 
                             id="beacons.${index}.status" 
-                            value="${beacons.status}">
+                            value="${beacons.status ?? ''}">
                         <label for="beacons.${index}.status">Status</label>
                     </div>
                     <div class="form-floating col-12 col-sm-6">
@@ -173,8 +226,8 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.profileLabel" 
                             id="beacons.${index}.profileLabel" 
-                            value="${beacons.profileLabel}">
-                        <label for="beacons.${index}.profileLabel">Profile Label</label>
+                            value="${beacons.profileLabel ?? ''}">
+                        <label for="beacons.${index}.profileLabel">Nazwa profilu</label>
                     </div>
                 </div>
             </div>
@@ -234,7 +287,7 @@ function loadSettings(settings) {
                     max="1020000000"
                     required
                     value="${lora.frequency}">
-                <label for="lora.${index}.frequency">Frequency</label>
+                <label for="lora.${index}.frequency">Częstotliwość (Hz)</label>
             </div>
             <div class="form-floating col-4 col-md-2 px-1 mb-2">
                 <input 
@@ -282,7 +335,7 @@ function loadSettings(settings) {
                     min="2"
                     max="22"
                     required>
-                <label for="lora.${index}.power">Power (dBm)</label>
+                <label for="lora.${index}.power">Moc (dBm)</label>
             </div>
         `;
         loraContainer.appendChild(loraElement);
@@ -373,6 +426,21 @@ function showToast(message) {
     (new bootstrap.Toast(el)).show();
 }
 
+// 14.11: nazwa pola dla komunikatow = tekst jego etykiety (np. "Znak (profil 2)") zamiast "beacons.1.callsign"
+function fieldName(el) {
+    let label = null;
+    if (el.id) {
+        document.querySelectorAll("label").forEach(function (l) {
+            if (!label && l.htmlFor === el.id) label = l;
+        });
+    }
+    if (!label) return el.name || el.id;
+    let text = label.textContent.replace(/\s+/g, " ").trim();
+    const m = /^(beacons|lora)\.(\d+)\./.exec(el.name || "");
+    if (m) text += (m[1] === "beacons" ? " (profil " : " (LoRa nr ") + (parseInt(m[2], 10) + 1) + ")";
+    return text;
+}
+
 function clampOutOfRangeInputs() {
     const fixed = [];
 
@@ -391,13 +459,13 @@ function clampOutOfRangeInputs() {
 
         if (clamped !== value) {
             el.value = clamped;
-            fixed.push((el.name || el.id) + ": " + value + " &rarr; " + clamped);
+            fixed.push(escapeHtml(fieldName(el)) + ": " + value + " &rarr; " + clamped);
         }
     });
 
     if (fixed.length) {
-        showToast("Stored values outside the allowed range, adjusted:<br>" + fixed.join("<br>")
-                  + "<br><small>Save to keep them.</small>");
+        showToast("Zapisane wartości spoza dozwolonego zakresu – poprawione:<br>" + fixed.join("<br>")
+                  + "<br><small>Zapisz, żeby je zachować.</small>");
     }
 }
 
@@ -406,7 +474,7 @@ document.getElementById('reboot').addEventListener('click', function (e) {
 
     fetch("/action?type=reboot", { method: "POST" });
 
-    showToast("Your device will be rebooted in a while");
+    showToast("Urządzenie za chwilę uruchomi się ponownie");
 });
 
 
@@ -567,7 +635,7 @@ form.addEventListener("invalid", function (event) {
             if (link) link.click();       // reuses the sidebar switcher
         }
 
-        showToast("<b>" + (el.name || el.id) + "</b>: " + (el.validationMessage || "invalid value"));
+        showToast("<b>" + escapeHtml(fieldName(el)) + "</b>: " + (el.validationMessage || "nieprawidłowa wartość"));
 
         setTimeout(() => {
             el.focus();
@@ -577,3 +645,34 @@ form.addEventListener("invalid", function (event) {
 }, true);
 
 fetchSettings();
+
+// 14.11: beacon ze strony i lista odebranych pakietow (tryb konfiguracji WWW)
+document.getElementById('send-beacon').addEventListener('click', function (e) {
+    e.preventDefault();
+    fetch("/action?type=send-beacon", { method: "POST" })
+        .then(function (r) { return r.text(); })
+        .then(function (t) { showToast(t); })
+        .catch(function () { showToast("Błąd połączenia z trackerem"); });
+});
+
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+}
+
+function refreshPackets() {
+    fetch("/received-packets.json")
+        .then(function (r) { return r.json(); })
+        .then(function (list) {
+            var el = document.getElementById('rx-packets');
+            if (!list.length) { el.textContent = "Brak pakietów"; return; }
+            el.innerHTML = list.map(function (p) {
+                return '<div>' + escapeHtml(p.age) + ' s temu, RSSI ' + escapeHtml(p.rssi) + ', SNR ' + escapeHtml(p.snr) +
+                       '<br>' + escapeHtml(p.packet) + '</div>';
+            }).join('<hr class="my-1">');
+        })
+        .catch(function () {});
+}
+refreshPackets();
+setInterval(refreshPackets, 5000);

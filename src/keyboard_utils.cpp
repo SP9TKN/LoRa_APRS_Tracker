@@ -17,9 +17,11 @@
  */
 
 #include <APRSPacketLib.h>
+#include <vector>
 #include <TinyGPS++.h>
 #include <logger.h>
 #include <Wire.h>
+#include <SPIFFS.h>
 #include "keyboard_utils.h"
 #include "winlink_utils.h"
 #include "station_utils.h"
@@ -29,8 +31,75 @@
 #include "sleep_utils.h"
 #include "menu_utils.h"
 #include "msg_utils.h"
+#include "lora_utils.h"
+#include "notification_utils.h"
 #include "display.h"
 #include "utils.h"
+#ifdef HAS_GPSINFO
+    #include "gpsinfo_utils.h"
+#endif
+#ifdef HAS_WIFIBT
+    #include "wifibt_utils.h"
+#endif
+#if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
+    #define EXTRAS_LAST 74                      // 18.11: + Radio70 (73), SSTV (74)
+#elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70)
+    #define EXTRAS_LAST 73                      // 18.11: + Radio70 (73) - z menu glownego do Dodatkow
+#elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+    #define EXTRAS_LAST 72                      // 15.11: + Dekoder ISM (68), MAPA (69), POCSAG (70), GLOS (71), WIDMO (72)
+#elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT)
+    #define EXTRAS_LAST 67                      // Dodatki: + Informacje GPS + Analizator WiFi + Analizator BT
+#elif defined(HAS_GPSINFO)
+    #define EXTRAS_LAST 65                      // Dodatki: + Informacje GPS
+#else
+    #define EXTRAS_LAST 64
+#endif
+#ifdef HAS_TOUCHSCREEN                          // po board_pinout.h (tam HAS_TOUCHSCREEN)
+    #include "touch_utils.h"
+    #define CFG_OWN  29                         // 14.11: Konfiguracja -> Moje ramki (echo przez digi)
+    #define CFG_LAST 29                         // 14.11: Konfiguracja + Dotyk + Moje ramki
+    #define CFG_TIME 2900                       // 15.11: Konfiguracja -> Czas (11. pozycja, za 29; 30 = menu 3);
+                                                // podmenu 29000 = UTC, 29001 = PL
+#else
+    #define CFG_LAST 27
+#endif
+#ifdef HAS_TCA8418_KEYBOARD
+    #include "tdeckpro_keyboard.h"
+#endif
+#ifdef HAS_POCSAG
+    #include "pocsag_utils.h"
+#endif
+#ifdef HAS_VOICE
+    #include "voice_utils.h"
+#endif
+#ifdef HAS_SPECTRUM
+    #include "spectrum_utils.h"
+#endif
+#ifdef HAS_RADIO70
+    #include "radio70_utils.h"
+#endif
+#ifdef HAS_SSTV
+    #include "sstv_utils.h"
+#endif
+#ifdef HAS_MAP
+    #include "map_utils.h"
+#endif
+#if defined(APPS_IN_EXTRAS) && defined(RADIO70_IN_MAIN)
+    #define MAIN_MENU_LAST  7       // 17.11: + 7.Radio70 (18.11: Radio70 w Dodatkach, menu glowne znow 1-6)
+#elif defined(APPS_IN_EXTRAS)
+    #define MAIN_MENU_LAST  6       // 15.11: menu glowne jak CA2RXU, aplikacje w Dodatkach
+#elif defined(HAS_POCSAG) && defined(HAS_VOICE) && defined(HAS_SPECTRUM)
+    #define MAIN_MENU_LAST  9       // 7.POCSAG, 8.VOICE, 9.WIDMO
+#elif defined(HAS_POCSAG) && defined(HAS_VOICE)
+    #define MAIN_MENU_LAST  8       // 7.POCSAG, 8.VOICE
+#elif defined(HAS_POCSAG)
+    #define MAIN_MENU_LAST  7       // 7.POCSAG
+#else
+    #define MAIN_MENU_LAST  6
+#endif
+#if defined(HAS_MAP) && !defined(APPS_IN_EXTRAS)
+    #define MENU_MAPA       19      // 0.MAPA w menu glownym: po ostatniej pozycji, klawisz 0 (10-13 zajete przez 1.Messages)
+#endif
 
 
 extern Configuration    Config;
@@ -40,6 +109,7 @@ extern logging::Logger  logger;
 extern bool             sendUpdate;
 extern int              menuDisplay;
 extern uint32_t         menuTime;
+extern uint32_t         popupUntilMs;
 extern uint8_t          myBeaconsIndex;
 extern int              myBeaconsSize;
 extern uint8_t          loraIndex;
@@ -50,6 +120,7 @@ extern uint8_t          screenBrightness;
 extern bool             statusUpdate;
 extern uint32_t         statusTime;
 extern int              messagesIterator;
+extern std::vector<String> loadedAPRSMessages;      // 17.11: O = odpowiedz (msg_utils)
 extern bool             messageLed;
 extern String           messageCallsign;
 extern String           messageText;
@@ -68,6 +139,20 @@ extern bool             winlinkCommentState;
 extern bool             gpsIsActive;
 extern bool             sendStartTelemetry;
 extern uint8_t          keyboardAddress;
+extern uint32_t         refreshDisplayTime;     // 0 = przerysuj ekran od razu (bez czekania do sekundowego odswiezenia)
+uint32_t                kbdErrCount = 0;        // nieudane odczyty klawiatury (pomiar w petli glownej)
+
+// T-Deck: podswietlenie i tryb surowy klawiatury (ESP32-C3 pod 0x55, firmware LilyGO Keyboard_ESP32C3)
+static uint8_t          kbdLightLevel   = 0;        // 0 Off, 1 Low, 2 Mid, 3 Max (/kbdLight.txt, 1. linia)
+static uint8_t          kbdTimerIdx     = 4;        // 1/3/5/10 s od ostatniego klawisza, 4 = Always (2. linia)
+static uint8_t          kbdLastLevel    = 2;        // jasnosc przywracana przez L (3. linia)
+static bool             kbdScreenOn     = true;
+static int              kbdLightSent    = -1;       // ostatnio wyslana jasnosc (bez powtarzania po I2C)
+static uint32_t         kbdLastKeyMs    = 0;
+static uint32_t         kbdManualUntil  = 0;        // K: wlaczone do (0 = brak)
+static bool             kbdManualOff    = false;    // drugie K: wylaczone do nastepnego klawisza
+static const uint8_t    KBD_LIGHT_DUTY[4] = {0, 40, 120, 255};
+static const uint8_t    KBD_TIMER_S[5]  = {1, 3, 5, 10, 0};
 
 extern std::vector<String>  outputMessagesBuffer;
 
@@ -82,13 +167,60 @@ int         messagesIterator        = 0;
 
 bool        showHumanHeading        = false;
 
+static bool     keyLock         = false;        // 15.11: blokada klawiatury (B)
+static uint32_t keyLockHintMs   = 0;            // ostatni zablokowany klawisz / ruch (klodka na czerwono)
+
 
 namespace KEYBOARD_Utils {
 
+    static void applyKeyboardLight();           // podswietlenie klawiatury (definicja przy setup)
+
+    bool keyLocked() {
+        return keyLock;
+    }
+
+    bool lockHint() {
+        return keyLock && keyLockHintMs && millis() - keyLockHintMs < 1500;
+    }
+
+    bool lockBlocks() {
+        if (!keyLock) return false;
+        if (!lockHint()) refreshDisplayTime = 0;    // klodka na czerwono od razu (po 1,5 s znow zolta)
+        keyLockHintMs = millis();
+        return true;
+    }
+
+    bool flashlightKeyOff() {                   // 14.11: latarka z ekranu - pierwszy klawisz / ruch kulki tylko ja gasi
+        #ifdef HAS_TOUCHSCREEN
+            if (TOUCH_Utils::calibrating()) return true;        // kalibracja dotyku: kulka nie rusza menu pod spodem
+        #endif
+        #ifdef SCREEN_FLASHLIGHT
+            if (flashlight) {
+                flashlight = false;
+                return true;
+            }
+        #endif
+        return false;
+    }
+
     void upArrow() {
-        if (menuDisplay >= 1 && menuDisplay <= 6) {
+        if (flashlightKeyOff()) return;
+        refreshDisplayTime = 0;
+        #ifdef MENU_MAPA
+            if (menuDisplay == MENU_MAPA) { menuDisplay = MAIN_MENU_LAST; return; }
+            if (menuDisplay == 1) { menuDisplay = MENU_MAPA; return; }
+        #endif
+        #ifdef CFG_TIME                             // 15.11: Czas = ostatnia pozycja Konfiguracji (za CFG_LAST)
+            if (menuDisplay == 20) { menuDisplay = CFG_TIME; return; }
+            if (menuDisplay == CFG_TIME) { menuDisplay = CFG_LAST; return; }
+            if (menuDisplay == CFG_TIME * 10 || menuDisplay == CFG_TIME * 10 + 1) {
+                menuDisplay = menuDisplay == CFG_TIME * 10 ? CFG_TIME * 10 + 1 : CFG_TIME * 10;
+                return;
+            }
+        #endif
+        if (menuDisplay >= 1 && menuDisplay <= MAIN_MENU_LAST) {
             menuDisplay--;
-            if (menuDisplay < 1) menuDisplay = 6;
+            if (menuDisplay < 1) menuDisplay = MAIN_MENU_LAST;
         } else if (menuDisplay >= 10 && menuDisplay <= 13) {
             menuDisplay--;
             if (menuDisplay < 10) menuDisplay = 13;
@@ -97,18 +229,31 @@ namespace KEYBOARD_Utils {
             if (menuDisplay < 130) menuDisplay = 133;
         }
 
-        else if (menuDisplay >= 20 && menuDisplay <= 27) {
+        else if (menuDisplay >= 20 && menuDisplay <= CFG_LAST) {
             menuDisplay--;
-            if (menuDisplay < 20) menuDisplay = 27;
-        } else if (menuDisplay >= 220 && menuDisplay <= 221) {
+            if (menuDisplay < 20) menuDisplay = CFG_LAST;
+        } else if (menuDisplay >= 220 && menuDisplay <= 223) {
             menuDisplay--;
-            if (menuDisplay < 220) menuDisplay = 221;
+            if (menuDisplay < 220) menuDisplay = 223;
         } else if (menuDisplay >= 2210 && menuDisplay <= 2212) {
             menuDisplay--;
             if (menuDisplay < 2210) menuDisplay = 2212;
+        } else if (menuDisplay >= 2220 && menuDisplay <= 2223) {
+            menuDisplay--;
+            if (menuDisplay < 2220) menuDisplay = 2223;
+        } else if (menuDisplay >= 2230 && menuDisplay <= 2234) {
+            menuDisplay--;
+            if (menuDisplay < 2230) menuDisplay = 2234;
         } else if (menuDisplay >= 240 && menuDisplay <= 241) {
             menuDisplay--;
             if (menuDisplay < 240) menuDisplay = 241;
+        } else if (menuDisplay >= 280 && menuDisplay <= 281) {      // Dotyk: wl./wyl. / kalibracja
+            menuDisplay = menuDisplay == 280 ? 281 : 280;
+        } else if (menuDisplay >= 250 && menuDisplay <= 255) {     // Sound
+            menuDisplay--;
+            if (menuDisplay < 250) menuDisplay = 255;
+        } else if (menuDisplay == 50101) {                         // Winlink: przewijanie w gore
+            messagesIterator = messagesIterator > 4 ? messagesIterator - 4 : 0;
         }
 
         else if (menuDisplay >= 30 && menuDisplay <= 33) {
@@ -138,9 +283,9 @@ namespace KEYBOARD_Utils {
             if (menuDisplay < 5084) menuDisplay = 5085;
         }
 
-        else if (menuDisplay >= 60 && menuDisplay <= 64) {
+        else if (menuDisplay >= 60 && menuDisplay <= EXTRAS_LAST) {
             menuDisplay--;
-            if (menuDisplay < 60) menuDisplay = 64;
+            if (menuDisplay < 60) menuDisplay = EXTRAS_LAST;
         }
 
         else if (menuDisplay >= 9000 && menuDisplay <= 9001) {
@@ -150,6 +295,20 @@ namespace KEYBOARD_Utils {
     }
 
     void downArrow() {
+        if (flashlightKeyOff()) return;
+        if (menuDisplay == 9200) {                  // INFO ekranu glownego: klik kulki zamyka
+            menuDisplay = 0;
+            return;
+        }
+        refreshDisplayTime = 0;
+        #ifdef CFG_TIME                             // 15.11: Konfiguracja -> Czas (za CFG_LAST) i jej podmenu
+            if (menuDisplay == CFG_LAST) { menuDisplay = CFG_TIME; return; }
+            if (menuDisplay == CFG_TIME) { menuDisplay = 20; return; }
+            if (menuDisplay == CFG_TIME * 10 || menuDisplay == CFG_TIME * 10 + 1) {
+                menuDisplay = menuDisplay == CFG_TIME * 10 ? CFG_TIME * 10 + 1 : CFG_TIME * 10;
+                return;
+            }
+        #endif
         if (menuDisplay == 0) {
             if (displayState) {
                 sendUpdate = true;
@@ -160,9 +319,13 @@ namespace KEYBOARD_Utils {
                 displayState = true;
             }
         }
-        if (menuDisplay >= 1 && menuDisplay <= 6) {
+        #ifdef MENU_MAPA
+            if (menuDisplay == MENU_MAPA) { menuDisplay = 1; return; }
+            if (menuDisplay == MAIN_MENU_LAST) { menuDisplay = MENU_MAPA; return; }
+        #endif
+        if (menuDisplay >= 1 && menuDisplay <= MAIN_MENU_LAST) {
             menuDisplay++;
-            if (menuDisplay > 6) menuDisplay = 1;
+            if (menuDisplay > MAIN_MENU_LAST) menuDisplay = 1;
         }
         else if (menuDisplay >= 10 && menuDisplay <= 13) {
             menuDisplay++;
@@ -183,18 +346,29 @@ namespace KEYBOARD_Utils {
             menuDisplay = 11;
         }
 
-        else if (menuDisplay >= 20 && menuDisplay <= 27) {
+        else if (menuDisplay >= 20 && menuDisplay <= CFG_LAST) {
         menuDisplay++;
-        if (menuDisplay > 27) menuDisplay = 20;
-        } else if (menuDisplay >= 220 && menuDisplay <= 221) {
+        if (menuDisplay > CFG_LAST) menuDisplay = 20;
+        } else if (menuDisplay >= 220 && menuDisplay <= 223) {
             menuDisplay++;
-            if (menuDisplay > 221) menuDisplay = 220;
+            if (menuDisplay > 223) menuDisplay = 220;
         } else if (menuDisplay >= 2210 && menuDisplay <= 2212) {
             menuDisplay++;
             if (menuDisplay > 2212) menuDisplay = 2210;
+        } else if (menuDisplay >= 2220 && menuDisplay <= 2223) {
+            menuDisplay++;
+            if (menuDisplay > 2223) menuDisplay = 2220;
+        } else if (menuDisplay >= 2230 && menuDisplay <= 2234) {
+            menuDisplay++;
+            if (menuDisplay > 2234) menuDisplay = 2230;
         } else if (menuDisplay >= 240 && menuDisplay <= 241) {
             menuDisplay++;
             if (menuDisplay > 241) menuDisplay = 240;
+        } else if (menuDisplay >= 280 && menuDisplay <= 281) {
+            menuDisplay = menuDisplay == 280 ? 281 : 280;
+        } else if (menuDisplay >= 250 && menuDisplay <= 255) {     // Sound
+            menuDisplay++;
+            if (menuDisplay > 255) menuDisplay = 250;
         }
 
         else if (menuDisplay >= 30 && menuDisplay <= 33) {
@@ -216,9 +390,9 @@ namespace KEYBOARD_Utils {
         } else if (menuDisplay == 50100 || menuDisplay == 50110) {
             menuDisplay = menuDisplay + 10;
             if (menuDisplay > 50110) menuDisplay = 50100;
-        } else if (menuDisplay == 50101) {
-            messagesIterator++;
-            if (messagesIterator == MSG_Utils::getNumWLNKMails()) {
+        } else if (menuDisplay == 50101) {          // czytnik: 4 wiersze dalej, za koncem wyjscie
+            messagesIterator += 4;
+            if (messagesIterator >= MENU_Utils::wlnkRowCount()) {
                 if (winlinkStatus == 0) {
                     menuDisplay = 51;
                 } else {
@@ -237,9 +411,9 @@ namespace KEYBOARD_Utils {
             if (menuDisplay > 5085) menuDisplay = 5084;
         }
 
-        else if (menuDisplay >= 60 && menuDisplay <= 64) {
+        else if (menuDisplay >= 60 && menuDisplay <= EXTRAS_LAST) {
             menuDisplay++;
-            if (menuDisplay > 64) menuDisplay = 60;
+            if (menuDisplay > EXTRAS_LAST) menuDisplay = 60;
         }
 
         else if (menuDisplay >= 9000 && menuDisplay <= 9001) {
@@ -249,7 +423,21 @@ namespace KEYBOARD_Utils {
     }
 
     void leftArrow() {
-        if (menuDisplay >= 1 && menuDisplay <= 6) {
+        if (flashlightKeyOff()) return;
+        refreshDisplayTime = 0;
+        #ifdef MENU_MAPA
+            if (menuDisplay == MENU_MAPA) { menuDisplay = 0; return; }
+        #endif
+        if (menuDisplay == 2400) {                  // status: wpisywanie przerwane
+            messageText = "";
+            menuDisplay = 240;
+            return;
+        }
+        #ifdef CFG_TIME
+            if (menuDisplay == CFG_TIME) { menuDisplay = 2; return; }               // 15.11: z pozycji Czas do menu
+            if (menuDisplay == CFG_TIME * 10 || menuDisplay == CFG_TIME * 10 + 1) { menuDisplay = CFG_TIME; return; }
+        #endif
+        if (menuDisplay >= 1 && menuDisplay <= MAIN_MENU_LAST) {
             menuDisplay = 0;
         } else if (menuDisplay == 100) {
             messagesIterator = 0;
@@ -263,7 +451,7 @@ namespace KEYBOARD_Utils {
         } else if (menuDisplay == 1300 ||  menuDisplay == 1310) {
             messageText = "";
             menuDisplay = menuDisplay/10;
-        } else if ((menuDisplay>=10 && menuDisplay<=13) || (menuDisplay>=20 && menuDisplay<=29) || (menuDisplay == 120) || (menuDisplay>=130 && menuDisplay<=133) || (menuDisplay>=50 && menuDisplay<=53) || (menuDisplay>=200 && menuDisplay<=290) || (menuDisplay>=2210 && menuDisplay<=2212) || (menuDisplay>=60 && menuDisplay<=64) || (menuDisplay>=30 && menuDisplay<=33) || (menuDisplay>=40 && menuDisplay<=41) || (menuDisplay>=400 && menuDisplay<=410)) {
+        } else if ((menuDisplay>=10 && menuDisplay<=13) || (menuDisplay>=20 && menuDisplay<=29) || (menuDisplay == 120) || (menuDisplay>=130 && menuDisplay<=133) || (menuDisplay>=50 && menuDisplay<=53) || (menuDisplay>=200 && menuDisplay<=290) || (menuDisplay>=2210 && menuDisplay<=2212) || (menuDisplay>=2220 && menuDisplay<=2223) || (menuDisplay>=2230 && menuDisplay<=2234) || (menuDisplay>=60 && menuDisplay<=EXTRAS_LAST) || (menuDisplay>=30 && menuDisplay<=33) || (menuDisplay>=40 && menuDisplay<=41) || (menuDisplay>=400 && menuDisplay<=410)) {
             menuDisplay = int(menuDisplay/10);
         } else if (menuDisplay == 5000 || menuDisplay == 5010 || menuDisplay == 5020 || menuDisplay == 5030 || menuDisplay == 5040 || menuDisplay == 5050 || menuDisplay == 5060 || menuDisplay == 5070 || menuDisplay == 5080) {
             menuDisplay = 5;
@@ -294,6 +482,14 @@ namespace KEYBOARD_Utils {
     }
 
     void rightArrow() {
+        if (flashlightKeyOff()) return;
+        refreshDisplayTime = 0;
+        if (menuDisplay == 110) {                   // 14.11: wiadomosc - kulka w prawo po wpisaniu znaku = ENTER (dalej do tresci)
+            messageCallsign.trim();
+            messageCallsign.toUpperCase();
+            if (messageCallsign.length() > 0) menuDisplay = 111;    // pusty znak: przypadkowe toczenie nic nie robi
+            return;
+        }
         if (menuDisplay == 0 || menuDisplay == 200) {
             if (myBeaconsIndex >= (myBeaconsSize - 1)) {
                 myBeaconsIndex = 0;
@@ -319,12 +515,42 @@ namespace KEYBOARD_Utils {
                 profileLabel += Config.beacons[myBeaconsIndex].profileLabel;
                 profileLabel += ")";
             }
-            displayShow("   INFO", "", "  CHANGING CALLSIGN!", newCallsign, profileLabel, "", 2000);
+            displayShow("   INFO", "", "  ZMIANA ZNAKU!", newCallsign, profileLabel, "", 2000);
 
             STATION_Utils::saveIndex(0, myBeaconsIndex);
             sendStartTelemetry = true;
             if (menuDisplay == 200) menuDisplay = 20;
-        } else if ((menuDisplay >= 1 && menuDisplay <= 6) || (menuDisplay >= 11 &&menuDisplay <= 13) || (menuDisplay >= 20 && menuDisplay <= 27) || (menuDisplay >= 40 && menuDisplay <= 41)) {
+        #if defined(HAS_RADIO70) && defined(APPS_IN_EXTRAS) && defined(RADIO70_IN_MAIN)
+        } else if (menuDisplay == 7) {              // 17.11: 7.Radio70
+            RADIO70_Utils::enter();
+        #endif
+        #ifdef HAS_POCSAG
+        } else if (menuDisplay == 7) {
+            POCSAG_Utils::enter();
+        #endif
+        #ifdef HAS_VOICE
+        } else if (menuDisplay == 8) {
+            VOICE_Utils::enter();
+        #endif
+        #ifdef HAS_SPECTRUM
+        } else if (menuDisplay == 9) {
+            SPECTRUM_Utils::enter();
+        #endif
+        #ifdef MENU_MAPA
+        } else if (menuDisplay == MENU_MAPA) {
+            MAP_Utils::enter();
+        #endif
+        #ifdef CFG_OWN
+        } else if (menuDisplay == CFG_OWN) {        // 14.11: Moje ramki WL/WYL (bez podmenu)
+            MSG_Utils::setOwnShown(!MSG_Utils::ownShown());
+        #endif
+        #ifdef CFG_TIME
+        } else if (menuDisplay == CFG_TIME) {       // 15.11: Czas -> podmenu UTC / PL, kursor na obecnym
+            menuDisplay = Utils::timePL() ? CFG_TIME * 10 + 1 : CFG_TIME * 10;
+        } else if (menuDisplay == CFG_TIME * 10 || menuDisplay == CFG_TIME * 10 + 1) {
+            Utils::setTimePL(menuDisplay == CFG_TIME * 10 + 1);     // zapis w NVS "czas"
+        #endif
+        } else if ((menuDisplay >= 1 && menuDisplay <= 6) || (menuDisplay >= 11 &&menuDisplay <= 13) || (menuDisplay >= 20 && menuDisplay <= CFG_LAST) || (menuDisplay >= 40 && menuDisplay <= 41)) {
             menuDisplay = menuDisplay * 10;
         } else if (menuDisplay == 10) {
             MSG_Utils::loadMessagesFromMemory(0);
@@ -339,21 +565,21 @@ namespace KEYBOARD_Utils {
             }
         } else if (menuDisplay == 120) {
             MSG_Utils::deleteFile(0);
-            displayShow("   INFO", "", "ALL MESSAGES DELETED!", 2000);
+            displayShow("   INFO", "", "WIADOMOSCI USUNIETE!", 2000);
             MSG_Utils::loadNumMessages();
             menuDisplay = 12;
         } else if (menuDisplay == 130 || menuDisplay == 131) {
             if (keyDetected) {
                 menuDisplay *= 10;
             } else {
-                displayShow(" APRS Thu.", "Sending:", "Happy #APRSThursday", "from LoRa Tracker 73!", "", "", 2000);
+                displayShow(" APRS Thu.", "Wysylam:", "Happy #APRSThursday", "from LoRa Tracker 73!", "", "", 2000);
                 MSG_Utils::addToOutputBuffer(0, (menuDisplay == 130) ? "APRSPH" : "ANSRVR" , (menuDisplay == 130) ? "HOTG Happy #APRSThursday from LoRa Tracker 73!" : "CQ HOTG Happy #APRSThursday from LoRa Tracker 73!");
                 #ifdef HAS_JOYSTICK
                     menuDisplay = 13;
                 #endif
             }
         } else if (menuDisplay == 132 || menuDisplay == 133) {
-            displayShow(" APRS Thu.", "", (menuDisplay == 132) ? "   Unsubscribe" : "  Keep Subscribed", (menuDisplay == 132) ? "   from APRS Thursday" : "  for 12hours more", "", "", 2000);
+            displayShow(" APRS Thu.", "", (menuDisplay == 132) ? "   Wypisanie z" : "  Zapis przedluzony", (menuDisplay == 132) ? "   APRS Thursday" : "  o kolejne 12 h", "", "", 2000);
             MSG_Utils::addToOutputBuffer(0, "ANSRVR", (menuDisplay == 132) ? "U HOTG" : "K HOTG");
             #ifdef HAS_JOYSTICK
                 menuDisplay = 13;
@@ -366,9 +592,29 @@ namespace KEYBOARD_Utils {
             menuDisplay = 21;
         } else if (menuDisplay == 220) {
             displayEcoMode = !displayEcoMode;
-            displayShow(" DISPLAY", "", displayEcoMode ? "   ECO MODE -> ON" : "   ECO MODE -> OFF", 1000);
+            Config.display.ecoMode = displayEcoMode;    // 14.11: zapamietane po restarcie
+            Config.writeFile();
+            displayShow(" EKRAN", "", displayEcoMode ? "   TRYB ECO -> WL" : "   TRYB ECO -> WYL", 1000);
         } else if (menuDisplay == 221) {
             menuDisplay = 2210;
+        } else if (menuDisplay == 222) {
+            menuDisplay = 2220 + keyboardLightLevel();
+        } else if (menuDisplay == 223) {
+            menuDisplay = 2230 + keyboardLightTimer();
+        } else if (menuDisplay >= 2220 && menuDisplay <= 2223) {
+            setKeyboardLightLevel((uint8_t)(menuDisplay - 2220));
+            const char* names[4] = {"WYL", "MALA", "SRED", "MAX"};
+            displayShow(" KLAWIATURA", "", "  PODSW. -> " + String(names[menuDisplay - 2220]), 1000);
+            #ifdef HAS_JOYSTICK
+                menuDisplay = 222;
+            #endif
+        } else if (menuDisplay >= 2230 && menuDisplay <= 2234) {
+            setKeyboardLightTimer((uint8_t)(menuDisplay - 2230));
+            const char* names[5] = {"1s", "3s", "5s", "10s", "ZAWSZE"};
+            displayShow(" KLAWIATURA", "", "  CZAS -> " + String(names[menuDisplay - 2230]), 1000);
+            #ifdef HAS_JOYSTICK
+                menuDisplay = 223;
+            #endif
         } else if (menuDisplay >= 2210 && menuDisplay <= 2212) {
             switch (menuDisplay) {
                 case 2210:  // low
@@ -399,24 +645,46 @@ namespace KEYBOARD_Utils {
             #ifdef HAS_TFT
                 analogWrite(TFT_BL, screenBrightness);
             #endif
-            displayShow("  SCREEN", "", "SCREEN BRIGHTNESS " + MENU_Utils::screenBrightnessAsString(screenBrightness), 1000);
+            displayShow("  EKRAN", "", "JASNOSC EKRANU " + MENU_Utils::screenBrightnessAsString(screenBrightness), 1000);
             STATION_Utils::saveIndex(2, screenBrightness);
             #ifdef HAS_JOYSTICK
                 menuDisplay = 221;
             #endif
         }
 
-        else if (menuDisplay == 240) {
-            displayShow("  STATUS", "", "WRITE STATUS","STILL IN DEVELOPMENT!", "", "", 2000); /////////////////////////
-        } else if (menuDisplay == 241) {
-            displayShow("  STATUS", "", "SELECT STATUS","STILL IN DEVELOPMENT!", "", "", 2000); /////////////////////////
-        } else if (menuDisplay == 250) {
-            displayShow(" NOTIFIC", "", "NOTIFICATIONS","STILL IN DEVELOPMENT!", "", "", 2000); /////////////////////////
+        else if (menuDisplay == 230) {              // Bluetooth: zapis i restart (startuje tylko przy uruchomieniu)
+            Config.bluetooth.active = !Config.bluetooth.active;
+            Config.writeFile();
+            displayShow("BLUETOOTH>", "", Config.bluetooth.active ? "  Bluetooth -> WL" : "  Bluetooth -> WYL", "  Restart...", "", "", 1500);
+            ESP.restart();
+        } else if (menuDisplay == 240) {            // status: wpisz (aktualny do poprawienia)
+            messageText = currentBeacon->status;
+            menuDisplay = 2400;
+        } else if (menuDisplay == 241) {            // status: nadaj teraz
+            if (currentBeacon->status.length()) {
+                LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->status));
+                displayShow("  STATUS", "", "  Status wyslany", 1000);
+            } else {
+                displayShow("  STATUS", "", "  Brak statusu", 1500);
+            }
+        #ifdef HAS_TOUCHSCREEN
+        } else if (menuDisplay == 280) {                           // Dotyk: wl./wyl. (zapis w NVS)
+            TOUCH_Utils::setEnabled(!TOUCH_Utils::enabled());
+        } else if (menuDisplay == 281) {                           // kalibracja dotyku (2 celowniki)
+            TOUCH_Utils::startCalibration();
+        #endif
+        } else if (menuDisplay >= 250 && menuDisplay <= 255) {     // Sound: wl./wyl. wybranej pozycji
+            bool* vals[6] = {&Config.notification.buzzerActive, &Config.notification.txBeep, &Config.notification.messageRxBeep,
+                             &Config.notification.stationBeep, &Config.notification.lowBatteryBeep, &Config.notification.bootUpBeep};
+            bool* v = vals[menuDisplay - 250];
+            *v = !*v;
+            Config.writeFile();
+            if (Config.notification.buzzerActive && *v) NOTIFICATION_Utils::testBeep();
         } else if (menuDisplay == 270) {
             #if defined(HAS_AXP192) || defined(HAS_AXP2101)
-                displayShow("", "", "    POWER OFF ...", 2000);
+                displayShow("", "", "    WYLACZAM ...", 2000);
             #else
-                displayShow("", "", " starting DEEP SLEEP", 2000);
+                displayShow("", "", " GLEBOKI SEN ...", 2000);
             #endif
             POWER_Utils::shutdown();
         }
@@ -459,6 +727,7 @@ namespace KEYBOARD_Utils {
                     menuDisplay = 51;
                 #endif
             } else {
+                messagesIterator = 0;           // czytnik od poczatku
                 menuDisplay = 50101;
             }
         } else if (menuDisplay == 52) {
@@ -466,10 +735,10 @@ namespace KEYBOARD_Utils {
         } else if (menuDisplay == 53) {
             if (winlinkCommentState) {
                 winlinkCommentState = false;
-                displayShow(" WINLINK>", "", "  WLNK COMMENTs OFF!", 2000);
+                displayShow(" WINLINK>", "", "  KOMENT. WLNK WYL!", 2000);
             } else {
                 winlinkCommentState = true;
-                displayShow(" WINLINK>", "", "  WLNK COMMENTs ON!", 2000);
+                displayShow(" WINLINK>", "", "  KOMENT. WLNK WL!", 2000);
             }
         } else if (menuDisplay == 5000) {
             MSG_Utils::addToOutputBuffer(1, "WLNK-1", "L");
@@ -480,13 +749,14 @@ namespace KEYBOARD_Utils {
             if (MSG_Utils::warnNoWLNKMails()) {
                 menuDisplay = 50100;
             } else {
+                messagesIterator = 0;           // czytnik od poczatku
                 menuDisplay = 50101;
             }
         } else if (menuDisplay == 50110) {
             menuDisplay = 50111;
         } else if (menuDisplay == 50111) {
             MSG_Utils::deleteFile(1);
-            displayShow("   INFO", "", " ALL MAILS DELETED!", 2000);
+            displayShow("   INFO", "", " MAILE USUNIETE!", 2000);
             MSG_Utils::loadNumMessages();
             if (winlinkStatus == 0) {
                 #ifdef HAS_JOYSTICK
@@ -524,46 +794,286 @@ namespace KEYBOARD_Utils {
             if (Config.email != "") MSG_Utils::addToOutputBuffer(0, "9M2PJU-4", "posmsg " + String(Config.email));
         } else if (menuDisplay == 61) {
             digipeaterActive = !digipeaterActive;
-            displayShow("  EXTRAS", "", "     Digipeater", digipeaterActive ? "   Status --> ON" : "   Status --> OFF", "", "", 2000);
+            displayShow("  DODATKI", "", "     Digipeater", digipeaterActive ? "   Status --> WL" : "   Status --> WYL", "", "", 2000);
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "%s", digipeaterActive ? "Digipeater ON" : "Digipeater OFF");
         } else if (menuDisplay == 62) {
             sosActive = !sosActive;
-            displayShow("  EXTRAS", "", "       S.O.S.", sosActive ? "   Status --> ON" : "   Status --> OFF", "", "", 2000);
+            displayShow("  DODATKI", "", "       S.O.S.", sosActive ? "   Status --> WL" : "   Status --> WYL", "", "", 2000);
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "S.O.S Mode %s", sosActive ? "ON" : "OFF");
         } else if (menuDisplay == 63) {
             menuDisplay = 630;
         } else if (menuDisplay == 64) {
+            #ifdef SCREEN_FLASHLIGHT
+                flashlight = true;                  // bialy ekran; dowolny klawisz / kulka / dotyk gasi (flashlightKeyOff)
+            #else
             if (Config.notification.ledFlashlight) {
                 flashlight = !flashlight;
-                displayShow("  EXTRAS", "", "     Flashlight", flashlight ? "   Status --> ON" : "   Status --> OFF", "", "", 2000);
+                displayShow("  DODATKI", "", "     Latarka", flashlight ? "   Status --> WL" : "   Status --> WYL", "", "", 2000);
             } else {
-                displayShow("  EXTRAS", "", "     Flashlight", "NOT ACTIVE IN CONFIG!", "", "", 2000);
+                displayShow("  DODATKI", "", "     Latarka", "WYLACZONE W KONFIG.!", "", "", 2000);
             }
+            #endif
         }
+        #ifdef HAS_GPSINFO
+        else if (menuDisplay == 65) {
+            GPSINFO_Utils::enter();                 // 14.11: Dodatki -> Informacje GPS
+        }
+        #endif
+        #ifdef HAS_WIFIBT
+        else if (menuDisplay == 66 || menuDisplay == 67) {
+            WIFIBT_Utils::enter(menuDisplay == 66 ? WIFIBT_Utils::WIFI : WIFIBT_Utils::BT);    // 15.11: analizator
+        }
+        #endif
+        #if defined(HAS_ISM) && defined(HAS_SPECTRUM)
+        else if (menuDisplay == 68) {
+            SPECTRUM_Utils::enterIsm();             // 15.11: Dodatki -> Dekoder ISM
+        }
+        #endif
+        #ifdef APPS_IN_EXTRAS                       // 15.11: aplikacje w Dodatkach (wczesniej menu glowne 0/7/8/9)
+        #ifdef HAS_MAP
+        else if (menuDisplay == 69) {
+            MAP_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_POCSAG
+        else if (menuDisplay == 70) {
+            POCSAG_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_VOICE
+        else if (menuDisplay == 71) {
+            VOICE_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_SPECTRUM
+        else if (menuDisplay == 72) {
+            SPECTRUM_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_RADIO70
+        else if (menuDisplay == 73) {               // 18.11: Dodatki -> Radio70
+            RADIO70_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_SSTV
+        else if (menuDisplay == 74) {               // 18.11: Dodatki -> SSTV
+            SSTV_Utils::enter();
+        }
+        #endif
+        #endif
 
         else if (menuDisplay == 9000) {
             #if defined(HAS_AXP192) || defined(HAS_AXP2101)
-                displayShow("", "", "    POWER OFF ...", 2000);
+                displayShow("", "", "    WYLACZAM ...", 2000);
             #else
-                displayShow("", "", "  starting DEEP SLEEP", 2000);
+                displayShow("", "", "  GLEBOKI SEN ...", 2000);
             #endif
             POWER_Utils::shutdown();
         } else if (menuDisplay == 9001) {
-            displayShow("", "", "  STARTING WiFi AP", 2000);
+            displayShow("", "", "  START WiFi AP", 2000);
             Config.wifiAP.active = true;
             Config.writeFile();
             ESP.restart();
         }
     }
 
+
+    // WASD = kulka (11.11): W gora, S dol, A wstecz, D dalej; ENTER bez zmian. Tylko poza wpisywaniem tekstu.
+    uint8_t wasdKey(uint8_t k) {
+        switch (k) {
+            case 'w': case 'W': return 181;
+            case 's': case 'S': return 182;
+            case 'a': case 'A': return 180;
+            case 'd': case 'D': return 183;
+            default: return k;
+        }
+    }
+
+    bool trackerTextEntry() {                   // menu CA2RXU, w ktorych klawiatura wpisuje tekst (znak, wiadomosc, Winlink)
+        switch (menuDisplay) {
+            case 110: case 111: case 630: case 1300: case 1310: case 2400:
+            case 5021: case 5031: case 5041: case 5042: case 5051:
+            case 50610: case 50611: case 50620: case 5081: case 5082: case 5083:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     void processPressedKey(char key) {
+        #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+            if (key == 0x04) key = '=';             // 14.11: Shift+$ = "=" (klawiatura LilyGO przy Shift wysyla znak - 32,
+        #endif                                      // '$' -> 0x04; "=" nie ma na klawiszach, a jest w komendach APRS)
+        if (keyLock) {                              // 15.11: blokada klawiatury - dziala tylko B (zdejmuje blokade)
+            if (key == 'b' || key == 'B') {
+                keyLock       = false;
+                keyLockHintMs = 0;
+                keyDetected   = true;
+                refreshDisplayTime = 0;
+                menuTime      = millis();
+                if (!displayState) {
+                    displayToggle(true);
+                    displayTime  = millis();
+                    displayState = true;
+                }
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "blokada klawiatury: wylaczona");
+            } else {
+                lockBlocks();
+            }
+            return;
+        }
+        #ifdef HAS_TOUCHSCREEN
+            if (TOUCH_Utils::calibrating()) {               // kalibracja dotyku: Q / ESC / Backspace przerywa
+                if (key == 'q' || key == 'Q' || key == 27 || key == 8) TOUCH_Utils::cancelCalibration();
+                return;
+            }
+        #endif
+        if (flashlightKeyOff()) {
+            keyDetected = true;
+            return;
+        }
         keyDetected = true;
+        refreshDisplayTime = 0;
         menuTime = millis();
+        popupUntilMs = 0;                       // 14.11: klawisz zamyka okienko odebranej wiadomosci
         /*  181 -> up / 182 -> down / 180 <- back / 183 -> forward / 8 Delete / 13 Enter / 32 Space  / 27 Esc */
         if (!displayState) {
             displayToggle(true);
             displayTime = millis();
             displayState = true;
+        }
+        #ifdef HAS_RADIO70
+            if (RADIO70_Utils::isActive()) {            // 17.11: Radio70 - wlasne klawisze (spacja = nadawanie)
+                RADIO70_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_SSTV
+            if (SSTV_Utils::isActive()) {               // 18.11: SSTV - wlasne klawisze (spacja = nadaj obraz)
+                SSTV_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_SPECTRUM
+            if (SPECTRUM_Utils::isActive()) {           // tryb WIDMO: wlasne ekrany i klawisze
+                SPECTRUM_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_POCSAG
+            if (POCSAG_Utils::isActive()) {             // tryb POCSAG ma wlasne ekrany i klawisze
+                POCSAG_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_VOICE
+            if (VOICE_Utils::screenActive()) {          // ekran VOICE (albo powiadomienie o glosie)
+                VOICE_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_WIFIBT
+            if (WIFIBT_Utils::isActive()) {             // 15.11: Analizator WiFi / BT (wlasne klawisze, tez haslo)
+                WIFIBT_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_MAP
+            #ifdef HAS_GPSINFO
+                if (GPSINFO_Utils::isActive()) {        // Informacje GPS: Q / A / wstecz = powrot
+                    GPSINFO_Utils::processKey(key);
+                    return;
+                }
+            #endif
+            if (MAP_Utils::isActive()) {                // ekran MAPA: wlasne klawisze (tracker pracuje dalej)
+                MAP_Utils::processKey(key);
+                return;
+            }
+            if (menuDisplay == 0 && (key == 'm' || key == 'M')) {     // M jak MAPA (14.11)
+                MAP_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_GPSINFO
+            if (menuDisplay == 0 && (key == 'g' || key == 'G')) {     // 16.11 (uzytkownik): G = Informacje GPS
+                GPSINFO_Utils::enter(0);            // wyjscie wraca na ekran glowny
+                return;
+            }
+        #endif
+        if (menuDisplay == 9200) {                  // 14.11: INFO ekranu glownego - dowolny klawisz zamyka
+            menuDisplay = 0;
+            return;
+        }
+        if (menuDisplay == 0 && (key == 'i' || key == 'I')) {     // 14.11: I = INFO (objasnienia)
+            menuDisplay = 9200;
+            return;
+        }
+        if ((key == 'q' || key == 'Q') && !trackerTextEntry()) {   // 14.11: Q = poprzedni ekran (jak kulka w lewo)
+            if (menuDisplay != 0) leftArrow();
+            return;
+        }
+        if (menuDisplay == 0 && (key == 'k' || key == 'K')) {     // 14.11: K = podswietlenie klawiatury (tylko ekran glowny)
+            lightShortcut();
+            return;
+        }
+        if (menuDisplay == 0 && (key == 'b' || key == 'B')) {     // 15.11: B = blokada klawiatury (klodka, B zdejmuje)
+            keyLock       = true;
+            keyLockHintMs = 0;
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "blokada klawiatury: wlaczona");
+            return;
+        }
+        #ifdef SCREEN_FLASHLIGHT
+            if (menuDisplay == 0 && (key == 'l' || key == 'L')) { // 14.11: L = latarka (tylko ekran glowny)
+                flashlight = true;
+                return;
+            }
+        #endif
+        // skroty TYLKO na ekranie glownym trackera (menuDisplay 0): P = POCSAG, V = VOICE, W = WIDMO
+        #ifdef HAS_POCSAG
+            if (menuDisplay == 0 && (key == 'p' || key == 'P')) {
+                POCSAG_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_VOICE
+            if (menuDisplay == 0 && (key == 'v' || key == 'V')) {
+                VOICE_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_SPECTRUM
+            if (menuDisplay == 0 && (key == 'w' || key == 'W')) {     // W jak WIDMO (11.11)
+                SPECTRUM_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_RADIO70
+            if (menuDisplay == 0 && (key == 'r' || key == 'R')) {     // 17.11: R = Radio70 (FM 70 cm / PMR)
+                RADIO70_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_SSTV
+            if (menuDisplay == 0 && (key == 's' || key == 'S')) {     // 18.11: S = SSTV (na ekranie glownym S nic nie robil)
+                SSTV_Utils::enter();
+                return;
+            }
+        #endif
+        #if defined(HAS_SPECTRUM) && defined(HAS_ISM)
+            if (menuDisplay == 0 && (key == 't' || key == 'T')) {     // 15.11: T = DEKODER ISM (jak T w WIDMIE)
+                SPECTRUM_Utils::enterIsm();
+                return;
+            }
+        #endif
+        if (!trackerTextEntry()) {
+            uint8_t a = wasdKey((uint8_t)key);
+            if (a != (uint8_t)key) {
+                if (menuDisplay == 0) {                 // ekran glowny: D = menu (jak kulka w prawo); strzalka w prawo
+                    if (a == 183) menuDisplay = 1;      // CA2RXU zmienialaby tu profil znaku, wiec W/S/A nic nie robia
+                    return;
+                }
+                key = (char)a;
+            }
         }
         if (menuDisplay == 0 && key == 13) {       // Main Menu
             menuDisplay = 1;
@@ -580,8 +1090,23 @@ namespace KEYBOARD_Utils {
             winlinkAliasComplete = "";
             winlinkSubject = "";
             winlinkBody = "";
-        } else if (menuDisplay >= 1 && menuDisplay <= 6 && key >=49 && key <= 55) { // Menu number select
+        #ifdef MENU_MAPA
+        } else if (((menuDisplay >= 1 && menuDisplay <= MAIN_MENU_LAST) || menuDisplay == MENU_MAPA) && key == '0') {   // 0 = MAPA
+            menuDisplay = MENU_MAPA;
+        } else if (menuDisplay == MENU_MAPA && key >= 49 && key <= 48 + MAIN_MENU_LAST) {
             menuDisplay = key - 48;
+        #endif
+        } else if (menuDisplay >= 1 && menuDisplay <= MAIN_MENU_LAST && key >= 49 && key <= 48 + MAIN_MENU_LAST) { // Menu number select
+            menuDisplay = key - 48;
+        } else if (menuDisplay == 100 && (key == 'o' || key == 'O')) {   // 17.11 (uzytkownik): O = odpowiedz nadawcy
+            if (messagesIterator < (int)loadedAPRSMessages.size()) {
+                const String& m = loadedAPRSMessages[messagesIterator];
+                messageCallsign = m.substring(0, m.indexOf(","));
+                messageCallsign.trim();
+                messageCallsign.toUpperCase();
+                messageText = "";
+                menuDisplay = 111;                          // od razu tresc (Backspace na pustej = zmiana adresata)
+            }
         } else if (menuDisplay == 110 && key != 180) {    // Writing Callsign of Message
             if (messageCallsign.length() == 1) messageCallsign.trim();
             if ((key >= 48 && key <= 57) || (key >= 65 && key <= 90) || (key >= 97 && key <= 122) || key == 45) { //only letters + numbers + "-"
@@ -619,13 +1144,13 @@ namespace KEYBOARD_Utils {
                 messageText = messageText.substring(0, messageText.length() - 1);
             }
         } else if (menuDisplay == 260 && key == 13) {
-            displayShow("", "", "    REBOOTING ...", 2000);
+            displayShow("", "", "    RESTART ...", 2000);
             ESP.restart();
         } else if (menuDisplay == 270 && key == 13) {
             #if defined(HAS_AXP192) || defined(HAS_AXP2101)
-                displayShow("", "", "    POWER OFF ...", 2000);
+                displayShow("", "", "    WYLACZAM ...", 2000);
             #else
-                displayShow("", "", " starting DEEP SLEEP", 2000);
+                displayShow("", "", " GLEBOKI SEN ...", 2000);
             #endif
             POWER_Utils::shutdown();
         } else if ((menuDisplay == 5021 || menuDisplay == 5031 || menuDisplay == 5041 || menuDisplay == 5051) && key >= 48 && key <= 57) {
@@ -746,11 +1271,33 @@ namespace KEYBOARD_Utils {
             } else if (key == 180) {
                 winlinkBody = "";
             }
+        } else if (menuDisplay == 2400 && key != 180) {     // status: wpisywanie (APRS: do 62 znakow)
+            if (key >= 32 && key <= 126) {
+                if (messageText.length() < 62) messageText += key;
+            } else if (key == 13) {
+                messageText.trim();
+                currentBeacon->status = messageText;
+                Config.writeFile();
+                if (messageText.length()) {
+                    LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, messageText));
+                    displayShow("  STATUS", "", "  Zapisany i wyslany", 1000);
+                } else {
+                    displayShow("  STATUS", "", "  Status wyczyszczony", 1000);
+                }
+                messageText = "";
+                menuDisplay = 240;
+            } else if (key == 8) {
+                messageText = messageText.substring(0, messageText.length() - 1);
+            }
         } else if (menuDisplay == 630 && key != 180) {
             if (messageText.length() == 1) messageText.trim();
             if (key >= 32 && key <= 126) {
                 messageText += key;
             } else if (key == 13 && messageText.length() > 0) {
+                if (!gps.location.isValid() || gps.location.age() > 10000) {   // 14.11: bez fixu nie nadaje (bylo 0/0)
+                    displayShow("  DODATKI", "", "    BRAK FIXA GPS", "  Beacon nie wyslany", "", "", 2000);
+                    return;
+                }
                 messageText.trim();
                 if (messageText.length() > 67) messageText = messageText.substring(0, 67);
                 String packet = APRSPacketLib::generateBase91GPSBeaconPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->overlay, APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(),gps.location.lng(), gps.course.deg(), gps.speed.knots(), currentBeacon->symbol, Config.sendAltitude, gps.altitude.feet(), sendStandingUpdate));
@@ -776,28 +1323,189 @@ namespace KEYBOARD_Utils {
         else if (key == 183) {  // Arrow Right
             rightArrow();
         }
+        else if (key == 13) {       // ENTER = dalej (jak kulka w prawo), gdy menu nie ma wlasnego ENTER (11.11: tez Plus)
+            rightArrow();
+        }
+        else if (key == 8) {        // Backspace = wstecz (jak kulka w lewo), gdy menu nie ma wlasnego (11.11: tez Plus)
+            leftArrow();
+        }
     }
 
     void read() {
+        #ifdef HAS_TCA8418_KEYBOARD
+            if (keyboardConnected) {
+                if (millis() - keyboardTime > 30 * 1000) keyDetected = false;
+                char c = TDECKPRO_Keyboard::read();
+                if (c != 0) {
+                    keyboardTime = millis();
+                    processPressedKey(c);
+                }
+            }
+            return;
+        #endif
+        #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+            // Klawiatura T-Decka ma wlasny procesor (ESP32-C3), ktory po resecie startuje dluzej niz tracker czeka
+            // (ok. 1 s w i2cScannerForPeripherals). CA2RXU sprawdzal ja tylko raz: gdy nie zdazyla, byla martwa do
+            // restartu (5 z 16 startow w logach). Tu szukamy jej dalej co sekunde, az sie zglosi.
+            static uint32_t kbdProbeMs  = 0;
+            static uint32_t kbdPollMs   = 0;
+            uint32_t nowMs = millis();
+            if (!keyboardConnected) {
+                if (Config.simplifiedTrackerMode || nowMs - kbdProbeMs < 1000) return;
+                kbdProbeMs = nowMs;
+                Wire.beginTransmission(0x55);
+                if (Wire.endTransmission() == 0) {
+                    keyboardAddress     = 0x55;
+                    keyboardConnected   = true;
+                    logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "T-Deck Keyboard Connected to I2C (po starcie)");
+                    kbdLightSent = -1;
+                    applyKeyboardLight();
+                }
+                return;
+            }
+            applyKeyboardLight();                   // czas podswietlenia (wysyla tylko przy zmianie)
+            if (nowMs - kbdPollMs < 10) return;     // co 10 ms wystarczy, mniej ruchu na I2C (dotyk, ES7210)
+            kbdPollMs = nowMs;
+        #endif
         if (keyboardConnected) {
             uint32_t lastKey = millis() - keyboardTime;
             if (lastKey > 30 * 1000) keyDetected = false;
-            Wire.requestFrom(keyboardAddress, static_cast<uint8_t>(1));
+            if (Wire.requestFrom(keyboardAddress, static_cast<uint8_t>(1)) == 0) kbdErrCount++;
             while (Wire.available()) {
                 char c = Wire.read();
                 if (c != 0) {
                     //Serial.print(c, DEC); Serial.print(" "); Serial.print(c, HEX); Serial.print(" "); Serial.println(char(c));    // just for debugging
                     keyboardTime = millis();
+                    kbdLastKeyMs = keyboardTime;            // podswietlenie od ostatniego klawisza
+                    if (c != 'k' && c != 'K') kbdManualOff = false;
                     processPressedKey(c);
                 }
             }
         }
     }
 
+    bool anyKeyRaw() {                          // 16.11 (uzytkownik): KONFIG. WWW przez pomylke - klawisz konczy (bez obslugi)
+        #if (defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)) && defined(BOARD_I2C_SDA)
+            static bool wireOk = false;
+            if (!wireOk) {                          // tryb WWW startuje przed skanem I2C z setup()
+                Wire.begin(BOARD_I2C_SDA, BOARD_I2C_SCL);
+                wireOk = true;
+            }
+            if (Wire.requestFrom((uint8_t)0x55, (uint8_t)1) == 0) return false;
+            bool k = false;
+            while (Wire.available()) if (Wire.read() != 0) k = true;
+            return k;
+        #else
+            return false;
+        #endif
+    }
+
+    static void kbdSend(uint8_t cmd, int arg) {
+        Wire.beginTransmission(0x55);
+        Wire.write(cmd);
+        if (arg >= 0) Wire.write((uint8_t)arg);
+        Wire.endTransmission();
+    }
+
+    static int desiredKeyboardDuty() {
+        if (!kbdScreenOn) return 0;
+        uint32_t now = millis();
+        if (kbdManualUntil) {                       // K: na 3 s (przy "Off" jasnosc Mid)
+            if ((int32_t)(kbdManualUntil - now) > 0) return KBD_LIGHT_DUTY[kbdLightLevel ? kbdLightLevel : 2];
+            kbdManualUntil = 0;
+        }
+        if (kbdManualOff || kbdLightLevel == 0) return 0;
+        if (kbdTimerIdx >= 4) return KBD_LIGHT_DUTY[kbdLightLevel];             // Always (z ekranem)
+        return (now - kbdLastKeyMs < KBD_TIMER_S[kbdTimerIdx] * 1000UL) ? KBD_LIGHT_DUTY[kbdLightLevel] : 0;
+    }
+
+    static void applyKeyboardLight() {
+        if (!keyboardConnected) return;
+        int duty = desiredKeyboardDuty();
+        if (duty == kbdLightSent) return;
+        kbdSend(0x01, duty);
+        kbdLightSent = duty;
+    }
+
+    static void saveKeyboardLight() {
+        File f = SPIFFS.open("/kbdLight.txt", "w");
+        if (f) {
+            f.println(kbdLightLevel);
+            f.println(kbdTimerIdx);
+            f.println(kbdLastLevel);
+            f.close();
+        }
+    }
+
+    uint8_t keyboardLightLevel() {
+        return kbdLightLevel;
+    }
+
+    uint8_t keyboardLightTimer() {
+        return kbdTimerIdx;
+    }
+
+    void setKeyboardLightLevel(uint8_t level) {
+        kbdLightLevel  = level & 3;
+        if (kbdLightLevel) kbdLastLevel = kbdLightLevel;
+        kbdManualOff   = false;
+        kbdLastKeyMs   = millis();
+        saveKeyboardLight();
+        applyKeyboardLight();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "podswietlenie klawiatury: poziom %u (wypelnienie %u)",
+                   (unsigned)kbdLightLevel, (unsigned)KBD_LIGHT_DUTY[kbdLightLevel]);
+    }
+
+    void setKeyboardLightTimer(uint8_t idx) {
+        kbdTimerIdx  = idx > 4 ? 4 : idx;
+        kbdLastKeyMs = millis();
+        saveKeyboardLight();
+        applyKeyboardLight();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "podswietlenie klawiatury: czas %s",
+                   kbdTimerIdx >= 4 ? "Always" : String(String(KBD_TIMER_S[kbdTimerIdx]) + " s").c_str());
+    }
+
+    void keyboardLightFollow(bool screenOn) {
+        kbdScreenOn = screenOn;
+        applyKeyboardLight();
+    }
+
+    // K (14.11, wczesniej L; tylko ekran glowny): jedno K = na stale "podswietlenie 3 s po kazdym klawiszu", drugie K = na stale
+    // wylaczone (zapis w /kbdLight.txt, jak ustawienia w menu Display).
+    void lightShortcut() {
+        kbdManualUntil = 0;
+        kbdManualOff   = false;
+        if (kbdLightLevel > 0) {
+            kbdLastLevel  = kbdLightLevel;
+            kbdLightLevel = 0;
+        } else {
+            kbdLightLevel = kbdLastLevel ? kbdLastLevel : 2;
+            kbdTimerIdx   = 1;                      // 3 s
+        }
+        kbdLastKeyMs = millis();
+        saveKeyboardLight();
+        applyKeyboardLight();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "K: podswietlenie klawiatury %s",
+                   kbdLightLevel ? "WLACZONE (3 s po klawiszu)" : "WYLACZONE");
+    }
+
     void setup() {
         if (!Config.simplifiedTrackerMode) {
             if (keyboardAddress != 0x00) keyboardConnected = true;
         }
+        File f = SPIFFS.open("/kbdLight.txt", "r");
+        if (f) {
+            kbdLightLevel = (uint8_t)(f.readStringUntil('\n').toInt() & 3);
+            String t = f.readStringUntil('\n');
+            t.trim();
+            if (t.length()) kbdTimerIdx = (uint8_t)t.toInt() > 4 ? 4 : (uint8_t)t.toInt();
+            String l = f.readStringUntil('\n');
+            l.trim();
+            if (l.length() && (l.toInt() & 3)) kbdLastLevel = (uint8_t)(l.toInt() & 3);
+            f.close();
+        }
+        kbdLastKeyMs = millis();
+        applyKeyboardLight();
     }
 
 }

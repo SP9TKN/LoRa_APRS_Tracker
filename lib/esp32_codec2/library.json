@@ -1,0 +1,19 @@
+{
+    "name": "esp32_codec2",
+    "version": "1.0.7",
+    "description": "Codec2 z sh123/esp32_codec2_arduino 1.0.7 (LGPL-2.1), kompilowany w pojedynczej precyzji jak na STM32 (SM1000): ESP32-S3 liczy double programowo",
+    "license": "LGPL-2.1",
+    "frameworks": "arduino",
+    "platforms": "espressif32",
+    "build": {
+        "flags": [
+            "-O2",
+            "-fsingle-precision-constant",
+            "-includecodec2_float.h",
+            "-Wno-error"
+        ],
+        "unflags": [
+            "-Os"
+        ]
+    }
+}

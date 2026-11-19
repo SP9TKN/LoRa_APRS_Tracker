@@ -26,6 +26,11 @@
 #include "board_pinout.h"
 #include "power_utils.h"
 #include "sleep_utils.h"
+#include "board_pinout.h"
+#ifdef HAS_GPSINFO
+    #include "gpsinfo_utils.h"
+#endif
+#include "gpscfg_utils.h"
 #include "gps_utils.h"
 #include "display.h"
 #include "logger.h"
@@ -126,7 +131,7 @@ namespace GPS_Utils {
         for (uint32_t baud : gpsBaudRates) addCandidate(baud);
 
         for (size_t i = 0; i < count; i++) {
-            if (i == 1) displayShow("GPS", "Searching", "baud rate...", 0);
+            if (i == 1) displayShow("GPS", "Szukam", "predkosci GPS...", 0);
             bool found = probeBaudRate(candidates[i]);
             if (!found && i == 0) found = probeBaudRate(candidates[i]);    // retry first one: GPS may be slow to start
             if (found) {
@@ -165,6 +170,7 @@ namespace GPS_Utils {
     }
 
     void calculateDistanceCourse(const String& callsign, double checkpointLatitude, double checkPointLongitude) {
+        if (!gps.location.isValid()) return;    // 14.11: bez wlasnej pozycji odleglosc liczylaby sie od 0,0 (tysiace km)
         double distanceKm = TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), checkpointLatitude, checkPointLongitude) / 1000.0;
         double courseTo   = TinyGPSPlus::courseTo(gps.location.lat(), gps.location.lng(), checkpointLatitude, checkPointLongitude);
         STATION_Utils::deleteListenedStationsByTime();
@@ -173,15 +179,29 @@ namespace GPS_Utils {
 
     void getData() {
         if (disableGPS) return;
-        while (gpsSerial.available() > 0) gps.encode(gpsSerial.read());
+        while (gpsSerial.available() > 0) {
+            char c = gpsSerial.read();
+            gps.encode(c);
+            #ifdef HAS_GPSINFO
+                GPSINFO_Utils::feed(c);         // 14.11: satelity (GSV / GSA) dla Dodatki -> Informacje GPS
+            #endif
+            #ifdef HAS_UBLOX_CFG
+                GPSCFG_Utils::feed((uint8_t)c); // 14.11: odpowiedzi u-blox (ACK, baza satelitow)
+            #endif
+        }
+        #ifdef HAS_UBLOX_CFG
+            GPSCFG_Utils::loop();               // 14.11: baza satelitow - oddawanie przy starcie, zapis co 30 min
+        #endif
     }
 
     void setDateFromData() {
-        if (!gps.time.isValid()) return;
+        // 15.11: tylko SWIEZA godzina z GPS (do 1,5 s). CA2RXU nastawial zegar w kazdej petli ostatnia odebrana godzina -
+        // gdy GPS przestawal nadawac (w domu bez satelitow), zegar na ekranie stal; teraz idzie dalej sam (millis)
+        if (!gps.time.isValid() || gps.time.age() > 1500) return;
+        // 15.11: tylko z prawdziwa data (rok >= 2026). Odbiornik bez satelitow wysyla zdania z PUSTA godzina, ktore
+        // TinyGPS++ przyjmuje jako 00:00:00 - CA2RXU nastawial nia zegar (na ekranach "00:00" zamiast "brak czasu")
         if (gps.date.isValid() && gps.date.year() >= 2026 && gps.date.year() < 2080) {
             setTime(gps.time.hour(), gps.time.minute(), gps.time.second(), gps.date.day(), gps.date.month(), gps.date.year());
-        } else {
-            setTime(gps.time.hour(), gps.time.minute(), gps.time.second(), day(), month(), year());   // time only, date not received yet
         }
     }
 
@@ -227,7 +247,7 @@ namespace GPS_Utils {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "GPS",
                         "No GPS frames detected! Try to reset the GPS Chip with this "
                         "firmware: https://github.com/richonguzman/TTGO_T_BEAM_GPS_RESET");
-            displayShow("ERROR", "No GPS frames!", "Reset the GPS Chip", 2000);
+            displayShow("BLAD", "Brak danych z GPS!", "Zresetuj modul GPS", 2000);
         }
     }
 

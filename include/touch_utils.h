@@ -36,6 +36,16 @@ namespace TOUCH_Utils {
 
     void loop();
     void setup();
+    bool enabled();                                 // 14.11: Konfiguracja -> Dotyk (wl./wyl., NVS)
+    void setEnabled(bool on);
+    void startCalibration();                        // 2 celowniki, wynik w NVS
+    bool calibrating();
+    void cancelCalibration();
+    #ifdef DEV_DIAG
+        void diagTap(uint16_t x, uint16_t y);       // test: stukniecie poza mapa (surowe wspolrzedne dotyku)
+        void diagTapRaw(int16_t px, int16_t py);    // test: surowy punkt GT911 (kalibracja)
+        void diagSwipe(int16_t x1, int16_t y1, int16_t x2, int16_t y2);    // test: przeciagniecie poza mapa (uklad ekranu)
+    #endif
 
 }
 

@@ -31,6 +31,9 @@ struct Packet15SegBuffer {
 
 namespace MSG_Utils {
 
+    bool    ownShown();                 // 14.11: Konfiguracja -> Moje ramki (wlasne ramki z echa przez digi)
+    void    setOwnShown(bool on);
+
     bool    warnNoAPRSMessages();
     bool    warnNoWLNKMails();
     const String getLastHeardTracker();

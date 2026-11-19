@@ -31,6 +31,9 @@ namespace NOTIFICATION_Utils {
     void shutDownBeep();
     void lowBatteryBeep();
     void start();
+    void testBeep();                            // menu Sound: probka po zmianie
+    bool speakerBusy();                         // T-Deck Plus: sygnal gra na glosniku I2S
+    void speakerWaitFree(uint32_t maxMs);       // GLOS/POCSAG/WIDMO przed zajeciem glosnika
 
 }
 

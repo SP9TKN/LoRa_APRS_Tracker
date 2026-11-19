@@ -16,7 +16,16 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "gpscfg_utils.h"
+#include "board_pinout.h"
+#ifdef HAS_MAP
+    #include "map_utils.h"
+#endif
+#if defined(HAS_ISM) && defined(HAS_SPECTRUM)
+    #include "spectrum_utils.h"
+#endif
 #include <SPI.h>
+#include <Wire.h>
 #include "notification_utils.h"
 #include "configuration.h"
 #include "battery_utils.h"
@@ -62,6 +71,41 @@ String  batteryChargeDischargeCurrent    = "";
 
 
 namespace POWER_Utils {
+
+    #ifdef HAS_BQ25896
+        // Ladowarka BQ25896 (T-Deck Pro): bez opieki programu wraca po 40 s do 2048 mA (watchdog).
+        // Ustawienia jak w programie fabrycznym LilyGO: watchdog wylaczony, ladowanie 512 mA.
+        int bq25896Read(uint8_t reg) {
+            Wire.beginTransmission(BQ25896_ADDRESS);
+            Wire.write(reg);
+            if (Wire.endTransmission(false) != 0) return -1;
+            if (Wire.requestFrom((uint8_t)BQ25896_ADDRESS, (uint8_t)1) != 1) return -1;
+            return Wire.read();
+        }
+
+        void bq25896Write(uint8_t reg, uint8_t value) {
+            Wire.beginTransmission(BQ25896_ADDRESS);
+            Wire.write(reg);
+            Wire.write(value);
+            Wire.endTransmission();
+        }
+
+        void setupCharger() {
+            int r00 = bq25896Read(0x00);
+            if (r00 < 0) {
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "BQ25896 not found");
+                return;
+            }
+            bq25896Write(0x00, r00 & ~0x80);                    // EN_HIZ = 0
+            int r07 = bq25896Read(0x07);
+            if (r07 >= 0) bq25896Write(0x07, r07 & ~0x30);      // WATCHDOG = 00 (wylaczony)
+            int r03 = bq25896Read(0x03);
+            if (r03 >= 0) bq25896Write(0x03, (r03 | 0x10) & ~0x20);  // CHG_CONFIG = 1, OTG = 0
+            int r04 = bq25896Read(0x04);
+            if (r04 >= 0) bq25896Write(0x04, (r04 & 0x80) | 0x08);   // ICHG = 8 x 64 mA = 512 mA
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "BQ25896 charger: 512mA, watchdog off");
+        }
+    #endif
 
     #ifdef VEXT_CTRL
         void vext_ctrl_ON() {
@@ -225,7 +269,13 @@ namespace POWER_Utils {
     }
 
     void externalPinSetup() {
+        #ifdef SPK_I2S_PORT     // T-Deck Plus: glosnik I2S, pinow brzeczyka nie ruszamy (33/25 = linie PSRAM)
+        if (Config.notification.buzzerActive) {
+            if (Config.notification.bootUpBeep) NOTIFICATION_Utils::start();
+        } else if (false) {
+        #else
         if (Config.notification.buzzerActive && Config.notification.buzzerPinTone >= 0 && Config.notification.buzzerPinVcc >= 0) {
+        #endif
             pinMode(Config.notification.buzzerPinTone, OUTPUT);
             pinMode(Config.notification.buzzerPinVcc, OUTPUT);
             if (Config.notification.bootUpBeep) NOTIFICATION_Utils::start();
@@ -234,6 +284,7 @@ namespace POWER_Utils {
             while (1);
         }
 
+        #ifndef NO_GPIO_LEDS
         #ifdef RPC_MicroTracker
             Config.notification.ledTxPin = LED_TX;
             pinMode(Config.notification.ledTxPin, OUTPUT);
@@ -266,6 +317,7 @@ namespace POWER_Utils {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "PINOUT", "Led Flashlight Pin not defined");
             while (1);
         }
+        #endif  // NO_GPIO_LEDS
 
         if (Config.ptt.active && Config.ptt.io_pin >= 0) {
             pinMode(Config.ptt.io_pin, OUTPUT);
@@ -417,6 +469,32 @@ namespace POWER_Utils {
             Wire1.begin(BOARD_I2C_SDA, BOARD_I2C_SCL);
         #endif
 
+        #if defined(TTGO_T_DECK_PRO)
+            pinMode(BOARD_LORA_EN, OUTPUT);
+            digitalWrite(BOARD_LORA_EN, HIGH);
+            pinMode(BOARD_GPS_EN, OUTPUT);
+            digitalWrite(BOARD_GPS_EN, HIGH);
+            pinMode(BOARD_1V8_EN, OUTPUT);              // V1.0: zasilanie zyroskopu, V1.1: RST dotyku - HIGH bezpieczne w obu
+            digitalWrite(BOARD_1V8_EN, HIGH);
+            pinMode(BOARD_6609_EN, OUTPUT);             // modem 4G wylaczony
+            digitalWrite(BOARD_6609_EN, LOW);
+            pinMode(BOARD_MOTOR_PIN, OUTPUT);
+            digitalWrite(BOARD_MOTOR_PIN, LOW);
+            pinMode(BOARD_KB_LED, OUTPUT);
+            digitalWrite(BOARD_KB_LED, LOW);
+
+            pinMode(RADIO_CS_PIN, OUTPUT);              // LoRa, karta SD i e-papier na jednym SPI: wszystkie CS w gore
+            pinMode(BOARD_SDCARD_CS, OUTPUT);
+            pinMode(EPD_CS_PIN, OUTPUT);
+            digitalWrite(RADIO_CS_PIN, HIGH);
+            digitalWrite(BOARD_SDCARD_CS, HIGH);
+            digitalWrite(EPD_CS_PIN, HIGH);
+
+            delay(200);
+            Wire.begin(BOARD_I2C_SDA, BOARD_I2C_SCL);
+            setupCharger();
+        #endif
+
         #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
             pinMode(BOARD_POWERON, OUTPUT);
             digitalWrite(BOARD_POWERON, HIGH);
@@ -443,6 +521,15 @@ namespace POWER_Utils {
     }
 
     void shutdown() {
+        #ifdef HAS_MAP
+            MAP_Utils::saveAll();               // 14.11: stacje, slad i moje ramki przezywaja wylaczenie
+        #endif
+        #ifdef HAS_UBLOX_CFG
+            GPSCFG_Utils::saveNow();            // 14.11: baza satelitow - szybszy fix po wlaczeniu
+        #endif
+        #if defined(HAS_ISM) && defined(HAS_SPECTRUM)
+            SPECTRUM_Utils::ismSaveNow();       // 15.11: lista dekodera ISM (24 h)
+        #endif
         delay(3000);
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "SHUTDOWN !!!");
         #if defined(HAS_AXP192) || defined(HAS_AXP2101)
@@ -466,6 +553,12 @@ namespace POWER_Utils {
 
             #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
                 digitalWrite(BOARD_POWERON, LOW);
+            #endif
+
+            #if defined(TTGO_T_DECK_PRO)
+                digitalWrite(BOARD_GPS_EN, LOW);
+                digitalWrite(BOARD_KB_LED, LOW);
+                digitalWrite(BOARD_MOTOR_PIN, LOW);
             #endif
 
             #if defined(TTGO_T_BEAM_1W)

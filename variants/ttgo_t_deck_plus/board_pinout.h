@@ -67,7 +67,38 @@
     #define DAC_I2S_DOUT        6
     #define DAC_I2S_BCK         7
     #define SPK_I2S_PORT        I2S_NUM_0
+    // Noc 18/19.11 (uzytkownik: "mozesz pracowac cala noc, ale wylacz dzwieki"): wersja testowa z -D QUIET_SOUNDS
+    // wysyla do glosnika same zera - wszystkie miejsca naraz (sygnaly, Radio70, GLOS, POCSAG, WIDMO), czas DMA bez zmian.
+    // Definicja quietI2sWrite na koncu notification_utils.cpp.
+    #if defined(QUIET_SOUNDS) && defined(__cplusplus)
+        #include <driver/i2s.h>
+        esp_err_t quietI2sWrite(i2s_port_t port, const void* src, size_t size, size_t* written, TickType_t ticks);
+        #define i2s_write(p, s, n, w, t) quietI2sWrite(p, s, n, w, t)
+    #endif
     #define MIC_I2S_SAMPLE_RATE 16000
     #define MIC_I2S_PORT        I2S_NUM_1
+    #define BOARD_ES7210_MCLK   48          // mikrofon ES7210 (I2C 0x40 na SDA 18 / SCL 8)
+    #define BOARD_ES7210_LRCK   21
+    #define BOARD_ES7210_SCK    47
+    #define BOARD_ES7210_DIN    14
+
+    //  POCSAG (SP9TKN): tryb pagera w menu 7.POCSAG, ton z glosnika zamiast wibracji
+    #define HAS_POCSAG
+
+    //  WIDMO (SP9TKN 11.11): analizator widma, miernik "lis", skaner - menu 9.WIDMO
+    #define HAS_SPECTRUM
+
+    //  MAPA (SP9TKN 14.11): mapa wektorowa OSM (partycja "mapa") + stacje APRS z LoRa - klawisz M
+    #define HAS_MAP
+    #define HAS_UBLOX_CFG           // 14.11: GPS u-blox - wszystkie systemy satelitow + baza satelitow (szybszy start)
+    #define HAS_GPSINFO             // 14.11: Dodatki -> Informacje GPS (niebo z satelitami jak w IC-7100)
+    #define HAS_WIFIBT              // 15.11: Dodatki -> Analizator WiFi / Analizator BT (tracker pracuje dalej)
+    #define HAS_ISM                 // 15.11: Dodatki -> Dekoder ISM (OOK z RSSI SX1262 -> dekodery rtl_433), w WIDMIE T
+    #define APPS_IN_EXTRAS          // 15.11 (uzytkownik): MAPA, POCSAG, GLOS, WIDMO w Dodatkach; menu glowne 1-6 jak CA2RXU
+    #define HAS_RADIO70             // 17.11 (uzytkownik): 7.Radio70 - proba radia FM 70 cm / PMR na SX1262
+    #define HAS_SSTV                // 18.11 (uzytkownik): Dodatki > SSTV - odbior (Radio70 / mikrofon) i nadawanie (Radio70)
+    #define SCREEN_FLASHLIGHT       // 14.11: latarka = bialy ekran na pelnej jasnosci (T-Deck nie ma diody)
+    #define NO_GPIO_LEDS            // 14.11: diody TX / wiadomosc / latarka z konfiguracji pominiete - domyslne piny CA2RXU
+                                    // 13 / 2 / 14 to na T-Decku Plus BUSY radia LoRa, kulka w prawo i dane mikrofonu
 
 #endif

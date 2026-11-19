@@ -37,6 +37,8 @@ namespace WEB_Utils {
     void handleBootstrapScript(AsyncWebServerRequest *request);
 
     void setup();
+    void addReceivedPacket(const String& text, int rssi, float snr);   // tryb WWW: pakiet dla strony
+    void serviceBeacon();                                               // tryb WWW: beacon zamowiony ze strony
 
 }
 

@@ -16,6 +16,8 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <Preferences.h>
+#include "aprs_comment.h"
 #include <APRSPacketLib.h>
 #include <TinyGPS++.h>
 #include <SPIFFS.h>
@@ -29,7 +31,15 @@
 #include "msg_utils.h"
 #include "gps_utils.h"
 #include "display.h"
+#ifdef HAS_VOICE
+    #include "voice_utils.h"
+#endif
+#ifdef HAS_MAP
+    #include "map_utils.h"
+#endif
 #include "logger.h"
+
+extern uint32_t popupUntilMs;
 
 
 extern Beacon               *currentBeacon;
@@ -63,7 +73,7 @@ int     numAPRSMessages         = 0;
 int     numWLNKMessages         = 0;
 bool    noAPRSMsgWarning        = false;
 bool    noWLNKMsgWarning        = false;
-String  lastHeardTracker        = "NONE";
+String  lastHeardTracker        = "BRAK";
 
 std::vector<String>             loadedAPRSMessages;
 std::vector<String>             loadedWLNKMails;
@@ -83,6 +93,31 @@ uint32_t    messageLedTime      = millis();
 
 
 namespace MSG_Utils {
+
+    // 14.11 (uzytkownik): Konfiguracja -> Moje ramki. WL: wlasna ramka uslyszana z powrotem (echo przez digi) jak odebrany
+    // pakiet - dekoder pakietow (sciezka z digi) i OSTATNI Rx. WYL = pomijana jak w CA2RXU. NVS "ramki"/"pokaz".
+    bool ownLoaded = false, ownOn = false;
+
+    bool ownShown() {
+        if (!ownLoaded) {
+            Preferences p;
+            p.begin("ramki", true);
+            ownOn = p.getBool("pokaz", false);
+            p.end();
+            ownLoaded = true;
+        }
+        return ownOn;
+    }
+
+    void setOwnShown(bool on) {
+        ownOn     = on;
+        ownLoaded = true;
+        Preferences p;
+        p.begin("ramki", false);
+        p.putBool("pokaz", on);
+        p.end();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "moje ramki %s", on ? "pokazywane" : "pomijane");
+    }
 
     bool warnNoAPRSMessages() {
         return noAPRSMsgWarning;
@@ -158,7 +193,7 @@ namespace MSG_Utils {
                 fileToRead = SPIFFS.open("/aprsMessages.txt");
             }
             if (noAPRSMsgWarning) {
-                displayShow("   INFO", "", " NO APRS MSG SAVED", 1500);
+                displayShow("   INFO", "", " BRAK WIAD. APRS", 1500);
             } else {
                 if(!fileToRead) {
                     Serial.println("Failed to open file for reading");
@@ -178,7 +213,7 @@ namespace MSG_Utils {
                 fileToRead = SPIFFS.open("/winlinkMails.txt");
             }
             if (noWLNKMsgWarning) {
-                displayShow("   INFO", "", " NO WLNK MAILS SAVED", 1500);
+                displayShow("   INFO", "", " BRAK MAILI WLNK", 1500);
             } else {
                 if(!fileToRead) {
                     Serial.println("Failed to open file for reading");
@@ -193,6 +228,9 @@ namespace MSG_Utils {
     }
 
     void ledNotification() {
+        #ifdef NO_GPIO_LEDS
+            return;                             // 14.11: pin 2 = kulka w prawo na T-Decku Plus
+        #endif
         uint32_t currentTime = millis();
         uint32_t ledTimeDelta = currentTime - messageLedTime;
         if (messageLed) {
@@ -262,11 +300,11 @@ namespace MSG_Utils {
         if (textMessage.indexOf("ack") == 0 && station != "WLNK-1") {  // don't show Winlink ACK
             displayShow("<<ACK Tx>>", "", "", 500);
         } else if (station.indexOf("CA2RXU-15") == 0 && textMessage.indexOf("wrl") == 0) {
-            displayShow("<WEATHER>","", "--- Sending Query ---",  1000);
+            displayShow("<POGODA>","", "--- Wysylam zapytanie",  1000);
             wxRequestTime = millis();
             wxRequestStatus = true;
         } else {
-            displayShow((station == "WLNK-1") ? "WINLINK Tx" : " MSG Tx >", "", newPacket, 100);
+            displayShow((station == "WLNK-1") ? "WINLINK Tx" : " WIAD Tx >", "", newPacket, 100);
         }
         LoRa_Utils::sendNewPacket(newPacket);
     }
@@ -318,7 +356,25 @@ namespace MSG_Utils {
         }
     }
 
+    // digi (14.11): powtorzenie po 0,5 s z kolejki zamiast delay(500) w odbiorze
+    std::vector<String> digiQueue;
+    uint32_t            digiDueMs = 0;
+
+    void queueDigi(const String& packet) {
+        if (digiQueue.size() >= 4) return;
+        digiQueue.push_back(packet);
+        if (digiQueue.size() == 1) digiDueMs = millis() + 500;
+    }
+
+    void processDigiQueue() {
+        if (digiQueue.empty() || (int32_t)(millis() - digiDueMs) < 0) return;
+        LoRa_Utils::sendNewPacket(digiQueue[0]);
+        digiQueue.erase(digiQueue.begin());
+        digiDueMs = millis() + 500;
+    }
+
     void processOutputBuffer() {
+        processDigiQueue();
         if (!outputMessagesBuffer.empty() && (millis() - lastMsgRxTime) >= 6000 && (millis() - lastTxTime) > 3000) {
             String addressee = outputMessagesBuffer[0].substring(0, outputMessagesBuffer[0].indexOf(","));
             String message = outputMessagesBuffer[0].substring(outputMessagesBuffer[0].indexOf(",") + 1);
@@ -411,7 +467,21 @@ namespace MSG_Utils {
         }
         if (packet.text.substring(0,3) == "\x3c\xff\x01") {              // its an APRS packet
             //Serial.println(packet.text); // only for debug
+            #ifdef HAS_VOICE
+                if (packet.text.indexOf(":{VC") > 0) VOICE_Utils::onPacket(packet.text.substring(3), packet.rssi);
+            #endif
+            APRSPacket prevPacket = lastReceivedPacket;     // 14.11: wlasna ramka przy "Moje ramki WYL" nie zamazuje dekodera
             lastReceivedPacket = APRSPacketLib::processReceivedPacket(packet.text.substring(3),packet.rssi, packet.snr, packet.freqError);
+            // 14.11: uszkodzona ramka - pozycja spoza swiata (albo NaN) nie trafia do stacji/mapy, nadawca ze smieciami pominiety
+            if ((lastReceivedPacket.type == 0 || lastReceivedPacket.type == 4) &&
+                !(fabsf(lastReceivedPacket.latitude) <= 90.0f && fabsf(lastReceivedPacket.longitude) <= 180.0f)) {
+                lastReceivedPacket.type = 6;
+            }
+            if (lastReceivedPacket.sender.length() == 0 || lastReceivedPacket.sender.length() > 9) return;
+            for (unsigned int i = 0; i < lastReceivedPacket.sender.length(); i++) {
+                char c = lastReceivedPacket.sender[i];
+                if (c <= 0x20 || c > 0x7E) return;
+            }
             if (lastReceivedPacket.sender != currentBeacon->callsign) {
 
                 lastReceivedPacket.payload = APRSPacketLib::checkForStartingBytes(lastReceivedPacket.payload);
@@ -424,8 +494,7 @@ namespace MSG_Utils {
                         if (digipeatedPacket == "X") {
                             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "%s", "Packet won't be Repeated (Missing WIDEn-N)");
                         } else {
-                            delay(500);
-                            LoRa_Utils::sendNewPacket(digipeatedPacket);
+                            queueDigi(digipeatedPacket);
                         }
                     }
                     lastHeardTracker = lastReceivedPacket.sender;
@@ -482,7 +551,7 @@ namespace MSG_Utils {
                             sixthLineWR += windDegrees;
                             sixthLineWR += "deg)";
 
-                            displayShow("<WEATHER>", "From --> " + lastReceivedPacket.sender, place, summary, fifthLineWR, sixthLineWR);
+                            displayShow("<POGODA>", "Od --> " + lastReceivedPacket.sender, place, summary, fifthLineWR, sixthLineWR);
                             menuDisplay = 300;
                             menuTime = millis();
                         } else if (lastReceivedPacket.sender == "WLNK-1") {
@@ -511,13 +580,13 @@ namespace MSG_Utils {
                                 logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Winlink","---> Login Succesfull");
                                 lastMsgRxTime = millis();
                                 winlinkStatus = 5;
-                                displayShow(" WINLINK>", "", " LOGGED !!!!", 2000);
+                                displayShow(" WINLINK>", "", " ZALOGOWANO !!!", 2000);
                                 cleanOutputAckRequestBuffer("WLNK-1");
                                 menuDisplay = 5000;
                             } else if (winlinkStatus == 5 && lastReceivedPacket.payload.indexOf("Log off successful") == 0 ) {
                                 logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Winlink","---> Log Out");
                                 lastMsgRxTime = millis();
-                                displayShow(" WINLINK>", "", "    LOG OUT !!!", 2000);
+                                displayShow(" WINLINK>", "", "    WYLOGOWANO !!!", 2000);
                                 cleanOutputAckRequestBuffer("WLNK-1");
                                 lastChallengeTime = 0;
                                 winlinkStatus = 0;
@@ -530,15 +599,12 @@ namespace MSG_Utils {
                             if (!Config.simplifiedTrackerMode) {
                                 lastMsgRxTime = millis();
 
-                                #ifdef HAS_TFT
-                                    #if defined(HELTEC_WIRELESS_TRACKER)
-                                        displayShow("< MSG Rx >", "From --> " + lastReceivedPacket.sender, lastReceivedPacket.payload , 3000);
-                                    #else   // T-Deck
-                                        displayShow("< MSG Rx >", "From --> " + lastReceivedPacket.sender, lastReceivedPacket.payload , 3000);
-                                    #endif
+                                #ifdef HAS_TFT          // 14.11: okienko 3 s bez zatrzymywania odbioru
+                                    displayShow("< WIAD Rx >", "Od --> " + lastReceivedPacket.sender, lastReceivedPacket.payload , 0);
                                 #else
-                                    displayShow("< MSG Rx >", "From --> " + lastReceivedPacket.sender, lastReceivedPacket.payload , "", "", "", 3000);
+                                    displayShow("< WIAD Rx >", "Od --> " + lastReceivedPacket.sender, lastReceivedPacket.payload , "", "", "", 0);
                                 #endif
+                                popupUntilMs = millis() + 3000;
 
                                 if (lastReceivedPacket.payload.indexOf("ack") != 0) {
                                     saveNewMessage(0, lastReceivedPacket.sender, lastReceivedPacket.payload);
@@ -549,10 +615,28 @@ namespace MSG_Utils {
                         if ((lastReceivedPacket.type == 0 || lastReceivedPacket.type == 4) && !Config.simplifiedTrackerMode) {
                             GPS_Utils::calculateDistanceCourse(lastReceivedPacket.sender, lastReceivedPacket.latitude, lastReceivedPacket.longitude);
                         }
+                        #ifdef HAS_MAP
+                            if (lastReceivedPacket.type == 0 || lastReceivedPacket.type == 4) MAP_Utils::addStation(lastReceivedPacket, packet.text.substring(3));
+                            String wxData;      // 14.11: pogoda bez pozycji - czytelny opis stacji, jesli jest na mapie
+                            if (lastReceivedPacket.type == 6 && APRS_COMMENT::positionlessWeather(lastReceivedPacket.payload, wxData)) {
+                                MAP_Utils::stationText(lastReceivedPacket.sender, APRS_COMMENT::readable(wxData, "_", 6, 0, 0));
+                            }
+                        #endif
                         if (Config.notification.buzzerActive && Config.notification.stationBeep && !digipeaterActive) {
                             NOTIFICATION_Utils::stationHeardBeep();
                         }
                     }
+                }
+            } else {                                    // 14.11: moja wlasna ramka uslyszana z powrotem (echo przez digi)
+                #ifdef HAS_MAP
+                    MAP_Utils::ownEcho(lastReceivedPacket);         // kropka na sladzie: zielona = powtorzona przez digi
+                #endif
+                if (ownShown()) {
+                    lastReceivedPacket.payload = APRSPacketLib::checkForStartingBytes(lastReceivedPacket.payload);
+                    lastHeardTracker = lastReceivedPacket.sender;   // Moje ramki WL: OSTATNI Rx i dekoder pakietow
+                    logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "moja ramka uslyszana (sciezka %s)", lastReceivedPacket.path.c_str());
+                } else {
+                    lastReceivedPacket = prevPacket;    // WYL (jak CA2RXU): dekoder zostaje przy ostatnim obcym pakiecie
                 }
             }
         }

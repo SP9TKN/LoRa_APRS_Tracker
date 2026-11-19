@@ -46,6 +46,10 @@ ____________________________________________________________________*/
 #include "smartbeacon_utils.h"
 #include "bluetooth_utils.h"
 #include "keyboard_utils.h"
+#include "gpscfg_utils.h"
+extern bool disableGPS;               // power_utils.cpp (14.11: GPSCFG tylko z wlaczonym GPS)
+#include "gpsinfo_utils.h"           // 14.11: Informacje GPS (wywolania tylko z HAS_GPSINFO)
+#include "wifibt_utils.h"            // 15.11: Analizator WiFi / BT (wywolania tylko z HAS_WIFIBT)
 #include "joystick_utils.h"
 #include "configuration.h"
 #include "battery_utils.h"
@@ -67,6 +71,27 @@ ____________________________________________________________________*/
 #include "utils.h"
 #ifdef HAS_TOUCHSCREEN
 #include "touch_utils.h"
+#endif
+#ifdef HAS_POCSAG
+#include "pocsag_utils.h"
+#ifdef HAS_VOICE
+    #include "voice_utils.h"
+#endif
+#ifdef HAS_SPECTRUM
+    #include "spectrum_utils.h"
+#endif
+#ifdef HAS_RADIO70
+    #include "radio70_utils.h"
+#endif
+#ifdef HAS_SSTV
+    #include "sstv_utils.h"
+#endif
+#ifdef HAS_MAP
+    #include "map_utils.h"
+#endif
+#endif
+#ifdef DEV_DIAG
+    #include "diag_utils.h"
 #endif
 
 
@@ -125,7 +150,18 @@ logging::Logger                     logger;
 extern bool gpsIsActive;
 
 void setup() {
+    #if defined(BOARD_HAS_PSRAM) && defined(TTGO_T_DECK_PLUS)
+        // 14.11: PSRAM 8 MB wlaczony - przydzialy ponizej 100 KB zostaja w RAM wewnetrznej jak dotad (Codec2, WiFi,
+        // bufory DMA); od 100 KB w PSRAM: bufor ekranu 150 KB (zwalnia RAM na nagrywanie GLOSU) + slad, kratki, sonda
+        heap_caps_malloc_extmem_enable(100 * 1024);
+    #endif
     Serial.begin(115200);
+    #if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+        // T-Deck (USB w ESP32-S3): podlaczony do komputera, ale bez programu czytajacego port, kazdy zapis
+        // czekal do ~100 ms - przy odbiorze POCSAG (diagnostyka RXHEX) program stal ponad sekunde (06/07.11)
+        Serial.setTxTimeoutMs(0);
+    #endif
+    Config.finishFsSetup();             // 16.11: pusty SPIFFS formatowany dopiero tu (w konstruktorze = petla restartow)
 
     #ifndef DEBUG
         logger.setDebugLevel(logging::LoggerLevel::LOGGER_LEVEL_INFO);
@@ -147,6 +183,9 @@ void setup() {
 
     MSG_Utils::loadNumMessages();
     GPS_Utils::setup();
+    #ifdef HAS_UBLOX_CFG
+        if (!disableGPS) GPSCFG_Utils::begin();     // 14.11: wszystkie systemy satelitow + baza z pamieci
+    #endif
     currentLoRaType = &Config.loraTypes[loraIndex];
     LoRa_Utils::setup();
     Utils::i2cScannerForPeripherals();
@@ -175,12 +214,22 @@ void setup() {
     #ifdef HAS_TOUCHSCREEN
         TOUCH_Utils::setup();
     #endif
+    #ifdef HAS_POCSAG
+        POCSAG_Utils::setup();      // wraca do POCSAG, jesli byl wlaczony przed restartem
+    #endif
+    #ifdef HAS_VOICE
+        VOICE_Utils::setup();
+    #endif
 
     esp_random();
     randomSeed(esp_random());
 
     POWER_Utils::lowerCpuFrequency();
+    #ifdef HAS_MAP
+        MAP_Utils::begin();             // 14.11: stacje, slad i moje ramki sprzed wylaczenia (ostatnia godzina)
+    #endif
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Smart Beacon is: %s", Utils::getSmartBeaconState());
+    startupScreenHold(1500);
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Setup Done!");
     menuDisplay = 0;
     #ifdef RPC_MicroTracker
@@ -194,12 +243,199 @@ void setup() {
     #endif
 }
 
+// pomiar petli: co 10 s jedna linia w logu (ile petli, najdluzsza petla i sekcja, przerwania kulki, bledy klawiatury)
+extern volatile uint32_t joyIsrCount;
+extern uint32_t kbdErrCount;
+namespace PROF {
+    uint32_t    last = 0, loopStart = 0, worstSec = 0, worstLoop = 0, loops = 0, reportMs = 0, isr0 = 0, kbd0 = 0;
+    const char* worstName = "-";
+    void start() {
+        loopStart = last = micros();
+    }
+    void mark(const char* n) {
+        uint32_t t = micros();
+        if (t - last > worstSec) {
+            worstSec = t - last;
+            worstName = n;
+        }
+        last = t;
+    }
+    void end() {
+        uint32_t t = micros();
+        if (t - loopStart > worstLoop) worstLoop = t - loopStart;
+        loops++;
+        if (millis() - reportMs >= 10000) {
+            #ifdef DEV_DIAG                     // pomiar petli tylko w wersji testowej (-D DEV_DIAG)
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "PETLA", "%u petli/10 s, najdluzsza %u ms, sekcja %s %u ms, kulka %u przerwan, klawiatura %u bledow",
+                       (unsigned)loops, (unsigned)(worstLoop / 1000), worstName, (unsigned)(worstSec / 1000),
+                       (unsigned)(joyIsrCount - isr0), (unsigned)(kbdErrCount - kbd0));
+            #endif
+            reportMs = millis();
+            loops = worstLoop = worstSec = 0;
+            worstName = "-";
+            isr0 = joyIsrCount;
+            kbd0 = kbdErrCount;
+        }
+    }
+}
+
+bool voiceScreen() {                // ekran VOICE albo MAPA zajmuje wyswietlacz: ekran trackera go nie nadpisuje
+    #ifdef HAS_MAP
+        if (MAP_Utils::isActive()) return true;
+    #endif
+    #ifdef HAS_GPSINFO
+        if (GPSINFO_Utils::isActive()) return true;
+    #endif
+    #ifdef HAS_WIFIBT
+        if (WIFIBT_Utils::isActive()) return true;
+    #endif
+    #ifdef HAS_VOICE
+        return VOICE_Utils::screenActive();
+    #else
+        return false;
+    #endif
+}
+
 void loop() {
+    #ifdef DEV_DIAG
+        DIAG_Utils::loop();             // polecenia testowe przez USB (tylko wersja testowa)
+    #endif
+    #ifdef HAS_MAP
+        MAP_Utils::trackTick();         // 14.11: wlasny slad na mapie (we wszystkich trybach)
+        {
+            bool busy = false;          // 14.11: zapis listy stacji na SPIFFS (~0,2 s) nie w czasie GLOS / WIDMO / POCSAG
+            #ifdef HAS_RADIO70
+                busy = busy || RADIO70_Utils::isActive();
+            #endif
+            #ifdef HAS_SSTV
+                busy = busy || SSTV_Utils::isActive();
+            #endif
+            #ifdef HAS_SPECTRUM
+                busy = busy || SPECTRUM_Utils::isActive();
+            #endif
+            #ifdef HAS_POCSAG
+                busy = busy || POCSAG_Utils::isActive();
+            #endif
+            #ifdef HAS_VOICE
+                busy = busy || VOICE_Utils::screenActive();
+            #endif
+            MAP_Utils::stationsTick(busy);
+        }
+    #endif
+    #ifdef HAS_RADIO70
+        if (RADIO70_Utils::isActive()) {    // 17.11: Radio70 (FM 70 cm / PMR): radio tylko dla fonii, bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();
+            #endif
+            RADIO70_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_SSTV
+        if (SSTV_Utils::isActive()) {       // 18.11: SSTV (odbior z Radio70 / mikrofonu, nadawanie Radio70), bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();
+            #endif
+            SSTV_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_SPECTRUM
+        if (SPECTRUM_Utils::isActive()) {   // WIDMO: radio w FSK (analizator/miernik/skaner), bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();        // 14.11: dotyk tez w WIDMO (mapa lisa/sondy: palce), POCSAG i GLOS
+            #endif
+            SPECTRUM_Utils::loop();
+            if (gpsIsActive) {              // zegar z GPS
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_POCSAG
+        if (POCSAG_Utils::isActive()) {     // radio w POCSAG: bez LoRa APRS (beaconow, wiadomosci, BT)
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();     // kulka: kolejka z przerwania (POCSAG ma swoja obsluge kierunkow)
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();        // 14.11: dotyk tez w WIDMO (mapa lisa/sondy: palce), POCSAG i GLOS
+            #endif
+            POCSAG_Utils::loop();
+            if (gpsIsActive) {              // zegar z GPS do godzin wiadomosci
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_VOICE
+        if (VOICE_Utils::exclusive()) {     // tryb GLOS (11.11: "w trybie voice nie bedziemy uzywac trackera, tylko czasu z GPS"):
+                                            // bez beaconow, wiadomosci APRS i BT; radio tylko dla glosu, GPS tylko do zegara
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();        // 14.11: dotyk tez w WIDMO (mapa lisa/sondy: palce), POCSAG i GLOS
+            #endif
+            ReceivedLoRaPacket voicePacket = LoRa_Utils::receivePacket();
+            if (voicePacket.text.indexOf(":{VC") > 0) VOICE_Utils::onPacket(voicePacket.text.substring(3), voicePacket.rssi);
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            VOICE_Utils::loop();
+            return;
+        }
+    #endif
+    PROF::start();
     currentBeacon = &Config.beacons[myBeaconsIndex];
     if (statusUpdate) {
         if (APRSPacketLib::checkNocall(currentBeacon->callsign)) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "Config", "Change your callsigns in WebConfig");
-            displayShow("ERROR", "Callsigns = NOCALL!", "---> change it !!!", 2000);
+            displayShow("BLAD", "Znak = NOCALL!", "---> zmien go !!!", 2000);
             KEYBOARD_Utils::rightArrow();
             currentBeacon = &Config.beacons[myBeaconsIndex];
         }
@@ -208,29 +444,38 @@ void loop() {
 
     SMARTBEACON_Utils::checkSettings(currentBeacon->smartBeaconSetting);
     SMARTBEACON_Utils::checkState();
+    PROF::mark("smartbeacon");
 
     BATTERY_Utils::monitor();
+    PROF::mark("bateria");
     #ifdef FAN_CTRL_PIN
         THERMAL_Utils::monitor();
     #endif
     Utils::checkDisplayEcoMode();
+    PROF::mark("eco");
 
     #ifdef BUTTON_PIN
         BUTTON_Utils::loop();
     #endif
+    PROF::mark("przycisk");
     KEYBOARD_Utils::read();
+    PROF::mark("klawiatura");
     #ifdef HAS_JOYSTICK
         JOYSTICK_Utils::loop();
     #endif
+    PROF::mark("kulka");
     #ifdef HAS_TOUCHSCREEN
         TOUCH_Utils::loop();
     #endif
+    PROF::mark("dotyk");
 
     ReceivedLoRaPacket packet = LoRa_Utils::receivePacket();
+    PROF::mark("LoRa RX");
 
     MSG_Utils::checkReceivedMessage(packet);
     MSG_Utils::processOutputBuffer();
     MSG_Utils::clean15SegBuffer();
+    PROF::mark("wiadomosci");
 
     if (bluetoothActive && bluetoothConnected) {
         if (Config.bluetooth.useBLE) {
@@ -244,9 +489,12 @@ void loop() {
         }
     }
 
+    PROF::mark("BT");
     MSG_Utils::ledNotification();
     Utils::checkFlashlight();
+    Utils::checkSos();
     STATION_Utils::checkListenedStationsByTimeAndDelete();
+    PROF::mark("stacje");
 
     lastTx = millis() - lastTxTime;
     if (gpsIsActive) {
@@ -268,20 +516,38 @@ void loop() {
         if (sendUpdate && gps_loc_update) STATION_Utils::sendBeacon();
         if (gps_time_update) SMARTBEACON_Utils::checkInterval(currentSpeed);
 
+        PROF::mark("GPS");
         if (millis() - refreshDisplayTime >= 1000 || gps_time_update) {
             GPS_Utils::checkStartUpFrames();
-            MENU_Utils::showOnScreen();
+            if (!voiceScreen()) MENU_Utils::showOnScreen();
             refreshDisplayTime = millis();
         }
+        PROF::mark("ekran");
         SLEEP_Utils::checkIfGPSShouldSleep();
     } else {
         if (millis() - lastGPSTime > txInterval) {
             SLEEP_Utils::gpsWakeUp();
         }
         STATION_Utils::checkStandingUpdateTime();
+        PROF::mark("GPS");
         if (millis() - refreshDisplayTime >= 1000) {
-            MENU_Utils::showOnScreen();
+            if (!voiceScreen()) MENU_Utils::showOnScreen();
             refreshDisplayTime = millis();
         }
+        PROF::mark("ekran");
     }
+    #ifdef HAS_VOICE
+        VOICE_Utils::loop();
+    #endif
+    PROF::mark("glos");
+    #ifdef HAS_MAP
+        MAP_Utils::loop();              // mapa rysuje sie tylko po zmianie (tracker pracuje dalej)
+    #endif
+    #ifdef HAS_GPSINFO
+        GPSINFO_Utils::loop();          // 14.11: Informacje GPS (co 1 s)
+    #endif
+    #ifdef HAS_WIFIBT
+        WIFIBT_Utils::loop();           // 15.11: Analizator WiFi / BT (skan, dzwiek, ekran; tracker pracuje dalej)
+    #endif
+    PROF::end();
 }

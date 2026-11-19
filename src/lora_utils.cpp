@@ -24,11 +24,24 @@
 #include "thermal_utils.h"
 #include "board_pinout.h"
 #include "lora_utils.h"
+#ifdef HAS_MAP
+    #include "map_utils.h"
+#endif
+extern Beacon           *currentBeacon;
 #include "display.h"
+#include "pocsag_utils.h"
+#include "voice_utils.h"
+
+#ifndef RADIO_TCXO_VOLTAGE
+    #define RADIO_TCXO_VOLTAGE  1.8
+#endif
 
 extern logging::Logger  logger;
 extern Configuration    Config;
 extern LoraType         *currentLoRaType;
+#ifdef DEV_DIAG
+    extern bool         diagDryTx;          // diag_utils.cpp: "#D 1" = bez nadawania
+#endif
 extern uint8_t          loraIndex;
 extern int              loraIndexSize;
 
@@ -136,7 +149,7 @@ namespace LoRa_Utils {
         currentLoRainfo += String(currentLoRaType->codingRate4);
 
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "LoRa", currentLoRainfo.c_str());
-        displayShow("LORA FREQ>", "", "CHANGED TO: " + loraCountryFreq, "", "", "", 2000);
+        displayShow("CZEST. LORA>", "", "ZMIENIONO NA: " + loraCountryFreq, "", "", "", 2000);
     }
 
     void setup() {
@@ -159,7 +172,11 @@ namespace LoRa_Utils {
         #if defined(RADIO_HAS_XTAL)
             radio.XTAL = true;
         #endif
-        int state = radio.begin(freq);
+        #ifdef TTGO_T_DECK_PRO
+            int state = radio.begin(freq, 125.0, 9, 7, RADIOLIB_SX126X_SYNC_WORD_PRIVATE, 10, 8, RADIO_TCXO_VOLTAGE);   // TCXO 2.4V od startu
+        #else
+            int state = radio.begin(freq);
+        #endif
         if (state == RADIOLIB_ERR_NONE) {
             #if defined(HAS_SX1262) || defined(HAS_SX1268)
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "LoRa", "Initializing SX126X ...");
@@ -208,7 +225,7 @@ namespace LoRa_Utils {
             radio.setPaRampTime(RADIOLIB_SX126X_PA_RAMP_800U);      // PA needs >800us to settle (default 200us)
         #endif
         #ifdef HAS_TCXO
-            radio.setTCXO(1.8);
+            radio.setTCXO(RADIO_TCXO_VOLTAGE);
         #endif
 
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "LoRa", "LoRa init done!");
@@ -232,7 +249,7 @@ namespace LoRa_Utils {
     void showCadNotice() {
         if (cadNoticeShown) return;
         cadNoticeShown = true;
-        displayShow("<<< CAD >>>", "Waiting for", "free channel...", 0);
+        displayShow("<<< CAD >>>", "Czekam na", "wolny kanal...", 0);
     }
 
     void waitForDIFS() {
@@ -257,6 +274,31 @@ namespace LoRa_Utils {
     }
 
     void sendNewPacket(const String& newPacket) {
+        #ifdef HAS_VOICE
+            if (VOICE_Utils::exclusive() && newPacket.indexOf(":{VC") < 0) {  // tryb GLOS: tracker nie nadaje
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "LoRa Tx", "VOICE own frequency, packet dropped");
+                return;
+            }
+        #endif
+        #ifdef HAS_POCSAG
+            if (POCSAG_Utils::isActive()) {     // radio pracuje w POCSAG: LoRa APRS nie nadaje
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "LoRa Tx", "POCSAG active, packet dropped");
+                return;
+            }
+        #endif
+        #ifdef HAS_MAP
+            {                                   // 14.11: moja pozycja wychodzi (nie digi, nie wiadomosc) -> kropka na mapie
+                int c = newPacket.indexOf(':');
+                char dti = (c > 0 && c + 1 < (int)newPacket.length()) ? newPacket[c + 1] : 0;
+                if (dti && strchr("!=@/`'", dti) && newPacket.startsWith(currentBeacon->callsign + ">")) MAP_Utils::ownTx();
+            }
+        #endif
+        #ifdef DEV_DIAG
+            if (::diagDryTx) {                  // test: pakiet tylko do logu
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "LoRa Tx", "(TEST bez nadawania) ---> %s", newPacket.c_str());
+                return;
+            }
+        #endif
         if (Config.cadActive) {
             cadStartTime = millis();
             cadNoticeShown = false;
@@ -276,6 +318,7 @@ namespace LoRa_Utils {
             digitalWrite(Config.ptt.io_pin, Config.ptt.reverse ? LOW : HIGH);
             delay(Config.ptt.preDelay);
         }
+        #ifndef NO_GPIO_LEDS
         if (Config.notification.ledTx) {
             #ifdef RPC_MicroTracker
                 digitalWrite(Config.notification.ledTxPin, LOW);
@@ -283,6 +326,7 @@ namespace LoRa_Utils {
                 digitalWrite(Config.notification.ledTxPin, HIGH);
             #endif
         }
+        #endif
         if (Config.notification.buzzerActive && Config.notification.txBeep) NOTIFICATION_Utils::beaconTxBeep();
 
         #if defined(TTGO_T_BEAM_1W)
@@ -303,6 +347,7 @@ namespace LoRa_Utils {
             Serial.println(state);
         }
 
+        #ifndef NO_GPIO_LEDS
         if (Config.notification.ledTx) {
             #ifdef RPC_MicroTracker
                 digitalWrite(Config.notification.ledTxPin, HIGH);
@@ -310,6 +355,7 @@ namespace LoRa_Utils {
                 digitalWrite(Config.notification.ledTxPin, LOW);
             #endif
         }
+        #endif
         if (Config.ptt.active) {
             delay(Config.ptt.postDelay);
             digitalWrite(Config.ptt.io_pin, Config.ptt.reverse ? HIGH : LOW);

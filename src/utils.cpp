@@ -24,6 +24,14 @@
 #include "lora_utils.h"
 #include "display.h"
 #include "utils.h"
+#include <TinyGPS++.h>
+#include <Preferences.h>
+
+extern TinyGPSPlus              gps;
+extern bool                     sosActive;
+#ifdef HAS_TCA8418_KEYBOARD
+#include "tdeckpro_keyboard.h"
+#endif
 
 extern Beacon                   *currentBeacon;
 extern Configuration            Config;
@@ -91,8 +99,63 @@ namespace Utils {
         return result;
     }
 
+    // ------------------------------------------------------------------ 15.11: czas UTC / PL (Konfiguracja > Czas)
+    static int8_t tzPL = -1;                    // -1 = jeszcze nie wczytane z NVS
+
+    bool timePL() {
+        if (tzPL < 0) {
+            tzPL = 1;                           // domyslnie PL (tak mial dotad POCSAG)
+            Preferences p;
+            if (p.begin("czas", true)) {
+                tzPL = p.getBool("pl", true) ? 1 : 0;
+                p.end();
+            }
+        }
+        return tzPL == 1;
+    }
+
+    void setTimePL(bool on) {
+        tzPL = on ? 1 : 0;
+        Preferences p;
+        if (p.begin("czas", false)) {
+            p.putBool("pl", on);
+            p.end();
+        }
+    }
+
+    static time_t lastSundayUtc(int y, int m) { // ostatnia niedziela marca / pazdziernika, 01:00 UTC (zmiana czasu w UE)
+        tmElements_t tm;
+        tm.Year   = y - 1970;
+        tm.Month  = m;
+        tm.Day    = 31;
+        tm.Hour   = 1;
+        tm.Minute = 0;
+        tm.Second = 0;
+        time_t t = makeTime(tm);
+        return t - (time_t)(weekday(t) - 1) * SECS_PER_DAY;
+    }
+
+    time_t toLocal(time_t utc) {
+        if (!timePL() || utc < 86400) return utc;   // zegar nieustawiony: bez przesuniecia
+        int y = year(utc);
+        bool summer = utc >= lastSundayUtc(y, 3) && utc < lastSundayUtc(y, 10);
+        return utc + (summer ? 7200 : 3600);
+    }
+
+    const char* tzName() {
+        return timePL() ? "PL" : "UTC";
+    }
+
+    String clockTimeStr() {                     // 16.11 (uzytkownik): godzina z oznaczeniem PL / UTC (mapa, ISM)
+        char b[12];
+        const time_t lt = toLocal(now());
+        if (timeStatus() == timeNotSet || year() < 2026) snprintf(b, sizeof(b), "--:-- %s", tzName());
+        else snprintf(b, sizeof(b), "%02d:%02d %s", hour(lt), minute(lt), tzName());
+        return String(b);
+    }
+
     String createDateString(time_t t) {
-        if (year(t) < 2026) return "???\?-?\?-?\?";     // "????-??-??": date not received from GPS yet (\? avoids the ??- trigraph)
+        if (year(t) < 2026) return "----------";      // 15.11 (uzytkownik): brak daty z GPS = kreski, nie "????-??-??"
         String dateString = padding(year(t), 4);
         dateString += "-";
         dateString += padding(month(t), 2);
@@ -102,7 +165,7 @@ namespace Utils {
     }
 
     String createTimeString(time_t t) {
-        if (timeStatus() == timeNotSet) return "??:??:??";     // time not received from GPS yet
+        if (timeStatus() == timeNotSet || year(t) < 2026) return "--:--:--";  // 15.11: brak czasu z GPS = kreski
         String timeString = padding(hour(t), 2);
         timeString += ":";
         timeString += padding(minute(t), 2);
@@ -127,7 +190,39 @@ namespace Utils {
         }
     }
 
+    // S.O.S. (14.11): co 60 s alarm Mic-E "Emergency" z pozycja i komentarzem SOS; bez fixu GPS status alarmowy;
+    // po wylaczeniu jeden status "SOS cancelled"
+    uint32_t    sosLastMs   = 0;
+    bool        sosWas      = false;
+
+    void checkSos() {
+        uint32_t now = millis();
+        if (!sosActive) {
+            if (sosWas) {
+                sosWas = false;
+                LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, "SOS cancelled"));
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "SOS", "%s", "SOS cancelled");
+            }
+            return;
+        }
+        if (sosWas && now - sosLastMs < 60000) return;
+        sosWas    = true;
+        sosLastMs = now;
+        if (gps.location.isValid() && gps.location.age() < 120000) {
+            String packet = APRSPacketLib::generateMiceGPSBeaconPacket("000", currentBeacon->callsign, currentBeacon->symbol, currentBeacon->overlay,
+                                                                       Config.path, gps.location.lat(), gps.location.lng(), gps.course.deg(),
+                                                                       gps.speed.knots(), gps.altitude.meters());
+            LoRa_Utils::sendNewPacket(packet + " SOS EMERGENCY");
+        } else {
+            LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, "EMERGENCY SOS - no GPS fix"));
+        }
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "SOS", "%s", "SOS beacon sent");
+    }
+
     void checkDisplayEcoMode() {
+        #ifdef SCREEN_FLASHLIGHT
+            if (flashlight) return;             // latarka swieci: ekran nie gasnie
+        #endif
         if (displayState && displayEcoMode && menuDisplay == 0) {
             uint32_t currentTime = millis();
             uint32_t lastDisplayTime = currentTime - displayTime;
@@ -144,6 +239,14 @@ namespace Utils {
     }
 
     void checkFlashlight() {
+        #ifdef SCREEN_FLASHLIGHT                // 14.11: bialy ekran zamiast diody (wlacza menu Dodatki, gasi dowolny klawisz)
+            static bool shown = false;
+            if (flashlight != shown) {
+                shown = flashlight;
+                flashlightScreen(flashlight);
+            }
+            return;
+        #endif
         if (!Config.notification.ledFlashlight || Config.notification.ledFlashlightPin < 0) return;    // flashlight disabled or invalid pin: don't touch any pin
         bool desiredState       = flashlight ? HIGH : LOW;
         uint8_t flashlightPin   = Config.notification.ledFlashlightPin;
@@ -171,10 +274,18 @@ namespace Utils {
             }
         }
 
-        #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+        #if defined(HAS_TCA8418_KEYBOARD)
+            // T-Deck Pro: klawiatura TCA8418 (0x34). Pod 0x55 jest tu miernik baterii BQ27220, nie klawiatura!
+            if (TDECKPRO_Keyboard::begin()) {
+                keyboardAddress = TCA8418_ADDRESS;
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "T-Deck Pro Keyboard (TCA8418) Connected to I2C");
+            }
+        #elif defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
+            // 0,5 s po wlaczeniu zasilania peryferiow: bez tego kontroler dotyku (GT911) w SP9TKN-8 nie odpowiadal,
+            // a pozniejsze zapytania I2C do niego trwaly ~0,5 s (11.11). Klawiature i tak szuka dalej KEYBOARD_Utils::read().
             delay(500);
             const uint8_t keyboardAddr = 0x55;
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < 2; ++i) {
                 Wire.beginTransmission(keyboardAddr);
                 int err = Wire.endTransmission();
                 if (err == 0) {
@@ -182,7 +293,7 @@ namespace Utils {
                     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "T-Deck Keyboard Connected to I2C");
                     break;
                 }
-                delay(50);
+                delay(20);
             }
         #else
             for (addr = 1; addr < 0x7F; addr++) {
@@ -197,15 +308,19 @@ namespace Utils {
         #endif
 
         #ifdef HAS_TOUCHSCREEN
-            for (addr = 1; addr < 0x7F; addr++) {
-                Wire.beginTransmission(addr);
-                err = Wire.endTransmission();
-                if (err == 0) {
-                    if (addr == 0x14 || addr == 0x5D ) {
+            {   // oryginalne CA2RXU: wszystkie adresy po kolei. GT911 w SP9TKN-8 odpowiada dopiero po ~0,5-2 s od
+                // wlaczenia, a zapytany wczesniej potrafil potem blokowac I2C (11.11) - skanowanie daje mu ten czas.
+                uint32_t t0 = millis();
+                for (addr = 1; addr < 0x7F; addr++) {
+                    Wire.beginTransmission(addr);
+                    err = Wire.endTransmission();
+                    if (err == 0 && (addr == 0x14 || addr == 0x5D)) {
                         touchModuleAddress = addr;
-                        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Touch Module Connected to I2C");
+                        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Touch Module Connected to I2C (0x%02X, szukanie %u ms)",
+                                   addr, (unsigned)(millis() - t0));
                     }
                 }
+                if (!touchModuleAddress) logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "Touch Module NOT found (%u ms)", (unsigned)(millis() - t0));
             }
         #endif
     }
