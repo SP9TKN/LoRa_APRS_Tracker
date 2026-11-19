@@ -12,7 +12,7 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
 
 > 🇵🇱 Wersja polska: [README.pl.md](README.pl.md)
 
-<p align="center"><img src="docs/zdjecia/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus running this firmware"></p>
+<p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus running this firmware"></p>
 
 ## Screenshots
 
@@ -20,10 +20,10 @@ Screenshots taken from the device over USB. Message contents and other stations'
 
 | | | |
 |:---:|:---:|:---:|
-| ![Main screen](docs/zrzuty/01_ekran_glowny.png)<br>**Main screen** | ![Map](docs/zrzuty/02_mapa.png)<br>**Offline map (OpenStreetMap)** | ![Map with track](docs/zrzuty/10_mapa_slad.png)<br>**Map — own track and frames** |
-| ![Map with stations](docs/zrzuty/12_mapa_stacje.png)<br>**Map — APRS stations and weather** | ![GPS info](docs/zrzuty/09_gps.png)<br>**GPS info** | ![POCSAG](docs/zrzuty/03_pocsag.png)<br>**POCSAG pager** |
-| ![Voice](docs/zrzuty/04_glos_codec2.png)<br>**Voice — Codec2 messages over LoRa** | ![Spectrum](docs/zrzuty/05_widmo.png)<br>**Spectrum analyzer** | ![Radio70](docs/zrzuty/06_radio70_fm.png)<br>**Radio70 — FM on the SX1262** |
-| ![SSTV](docs/zrzuty/11_sstv_ekran.png)<br>**SSTV — receive and transmit** | ![SSTV image](docs/zrzuty/07_sstv.png)<br>**SSTV — image received on the T-Deck** | ![ISM](docs/zrzuty/08_ism_pogoda.png)<br>**ISM decoder — 433 MHz sensors** |
+| ![Main screen](docs/screenshots/01_main_screen.png)<br>**Main screen** | ![Map](docs/screenshots/02_map.png)<br>**Offline map (OpenStreetMap)** | ![Map with track](docs/screenshots/10_map_track.png)<br>**Map — own track and frames** |
+| ![Map with stations](docs/screenshots/12_map_stations.png)<br>**Map — APRS stations and weather** | ![GPS info](docs/screenshots/09_gps_info.png)<br>**GPS info** | ![POCSAG](docs/screenshots/03_pocsag.png)<br>**POCSAG pager** |
+| ![Voice](docs/screenshots/04_voice_codec2.png)<br>**Voice — Codec2 messages over LoRa** | ![Spectrum](docs/screenshots/05_spectrum.png)<br>**Spectrum analyzer** | ![Radio70](docs/screenshots/06_radio70_fm.png)<br>**Radio70 — FM on the SX1262** |
+| ![SSTV](docs/screenshots/11_sstv_screen.png)<br>**SSTV — receive and transmit** | ![SSTV image](docs/screenshots/07_sstv_image.png)<br>**SSTV — image received on the T-Deck** | ![ISM](docs/screenshots/08_ism_weather.png)<br>**ISM decoder — 433 MHz sensors** |
 
 ## What this version adds
 

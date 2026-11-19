@@ -11,7 +11,7 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
 
 > 🇬🇧 English version: [README.md](README.md)
 
-<p align="center"><img src="docs/zdjecia/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus z tym programem"></p>
+<p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus z tym programem"></p>
 
 ## Zrzuty ekranu
 
@@ -19,10 +19,10 @@ Zrzuty zrobione na T-Decku przez USB. Treść wiadomości i znaki innych stacji 
 
 | | | |
 |:---:|:---:|:---:|
-| ![Ekran główny](docs/zrzuty/01_ekran_glowny.png)<br>**Ekran główny** | ![Mapa](docs/zrzuty/02_mapa.png)<br>**Mapa offline (OpenStreetMap)** | ![Mapa ze śladem](docs/zrzuty/10_mapa_slad.png)<br>**Mapa — ślad przejazdu i ramki** |
-| ![Mapa ze stacjami](docs/zrzuty/12_mapa_stacje.png)<br>**Mapa — stacje APRS i pogoda** | ![Informacje GPS](docs/zrzuty/09_gps.png)<br>**Informacje GPS** | ![POCSAG](docs/zrzuty/03_pocsag.png)<br>**Pager POCSAG** |
-| ![Głos](docs/zrzuty/04_glos_codec2.png)<br>**GŁOS — wiadomości Codec2 przez LoRa** | ![Widmo](docs/zrzuty/05_widmo.png)<br>**WIDMO — analizator widma** | ![Radio70](docs/zrzuty/06_radio70_fm.png)<br>**Radio70 — FM na SX1262** |
-| ![SSTV](docs/zrzuty/11_sstv_ekran.png)<br>**SSTV — odbiór i nadawanie** | ![Obraz SSTV](docs/zrzuty/07_sstv.png)<br>**SSTV — obraz odebrany na T-Decku** | ![ISM](docs/zrzuty/08_ism_pogoda.png)<br>**Dekoder ISM — czujniki 433 MHz** |
+| ![Ekran główny](docs/screenshots/01_main_screen.png)<br>**Ekran główny** | ![Mapa](docs/screenshots/02_map.png)<br>**Mapa offline (OpenStreetMap)** | ![Mapa ze śladem](docs/screenshots/10_map_track.png)<br>**Mapa — ślad przejazdu i ramki** |
+| ![Mapa ze stacjami](docs/screenshots/12_map_stations.png)<br>**Mapa — stacje APRS i pogoda** | ![Informacje GPS](docs/screenshots/09_gps_info.png)<br>**Informacje GPS** | ![POCSAG](docs/screenshots/03_pocsag.png)<br>**Pager POCSAG** |
+| ![Głos](docs/screenshots/04_voice_codec2.png)<br>**GŁOS — wiadomości Codec2 przez LoRa** | ![Widmo](docs/screenshots/05_spectrum.png)<br>**WIDMO — analizator widma** | ![Radio70](docs/screenshots/06_radio70_fm.png)<br>**Radio70 — FM na SX1262** |
+| ![SSTV](docs/screenshots/11_sstv_screen.png)<br>**SSTV — odbiór i nadawanie** | ![Obraz SSTV](docs/screenshots/07_sstv_image.png)<br>**SSTV — obraz odebrany na T-Decku** | ![ISM](docs/screenshots/08_ism_weather.png)<br>**Dekoder ISM — czujniki 433 MHz** |
 
 ## Co dodaje ta wersja
 
