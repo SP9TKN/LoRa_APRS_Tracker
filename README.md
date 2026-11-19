@@ -25,6 +25,28 @@ Screenshots taken from the device over USB. Message contents and other stations'
 | ![Voice](docs/screenshots/04_voice_codec2.png)<br>**Voice — Codec2 messages over LoRa** | ![Spectrum](docs/screenshots/05_spectrum.png)<br>**Spectrum analyzer** | ![Radio70](docs/screenshots/06_radio70_fm.png)<br>**Radio70 — FM on the SX1262** |
 | ![SSTV](docs/screenshots/11_sstv_screen.png)<br>**SSTV — receive and transmit** | ![SSTV image](docs/screenshots/07_sstv_image.png)<br>**SSTV — image received on the T-Deck** | ![ISM](docs/screenshots/08_ism_weather.png)<br>**ISM decoder — 433 MHz sensors** |
 
+### Fox hunting, PMR scanner and radiosondes
+
+| | | |
+|:---:|:---:|:---:|
+| ![PMR scanner](docs/screenshots/13_pmr_scanner.png)<br>**PMR446 scanner** | ![Fox meter](docs/screenshots/14_fox_meter.png)<br>**Signal meter / fox** | ![Fox map](docs/screenshots/15_fox_map.png)<br>**Fox map — signal strength heatmap** |
+| ![Radiosonde](docs/screenshots/16_radiosonde.png)<br>**SONDA — radiosonde decoder** | ![Radiosonde map](docs/screenshots/17_radiosonde_map.png)<br>**SONDA — flight track on the map** | |
+
+- **Scanner** (in Spectrum: **C**, **N** changes the list): PMR446 (16 channels) and dPMR446 (32 channels) —
+  stops on an active channel and continues after 2 s of silence; 70 cm and radiosonde band sweeps list
+  signals above the squelch. Up/down selects, **Z** skips a channel, **ENTER** opens the meter on it.
+- **Signal meter / fox** (Spectrum: **M**): large dBm reading with S-meter scale, 15 s history, adjustable
+  squelch with BIP / tone sound (faster / higher = stronger), attenuator (**J / K**) measured automatically,
+  relative mode (**Z**) for direction finding, 3 fox memories (**Y / L**).
+- **Fox map** (meter: **M**): every second, while the fox is transmitting, the strongest reading is stored
+  in an ~11 × 11 m cell at your GPS position. Fixed colour scale every 10 dB (violet below −110 dBm …
+  red above −40 dBm), white diamond = strongest place; the top bar shows the best reading with its
+  distance and bearing. The hunt is saved in the T-Deck (up to 20 000 cells); **K** starts a new hunt.
+- **SONDA** (Spectrum: **R** on the marker, or **G** from the scanner list): RS41, M20, M10 / M10+,
+  DFM-09/17 — type and polarity found automatically. Serial number, frame, battery, satellites, UTC time,
+  position, altitude, climb rate, speed and course; with own GPS also distance, bearing and elevation.
+  **M** shows the flight track on the map; the last position is remembered.
+
 ## What this version adds
 
 All modes are in **6. Dodatki**; the shortcut key from the main screen is given in brackets. On every
@@ -48,6 +70,36 @@ packet decoder (weather, telemetry, objects), nearby stations with bearing, soun
 keyboard lock, flashlight, S.O.S. (Mic-E Emergency), web panel in Polish and usable on a phone.
 
 Detailed user manual (Polish): [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
+
+## Controls
+
+**Keyboard**
+- **W S A D** work as the trackball (up, down, left, right); **ENTER** = next / confirm;
+  **Q** or **Backspace** = back on every screen. When typing text (messages, callsign, frequency)
+  W S A D and Q are ordinary letters.
+- **I** on every screen opens an INFO page with keys, colours and touch explained.
+- Digits and symbols: **Alt** + key (printed on the keys); **Shift + $** types `=`. In frequency and RIC
+  fields letters work as digits: W E R S D F Z X C = 1…9, O = 0, M = decimal point.
+- Main screen shortcuts: **M** map, **P** POCSAG, **V** voice, **W** spectrum, **R** Radio70, **S** SSTV,
+  **T** ISM decoder, **G** GPS info, **B** keyboard lock, **K** keyboard backlight, **L** flashlight;
+  **D**, ENTER or trackball right = menu (digits 1–6 choose a menu item).
+
+**Trackball** — up / down / left / right; in the tracker menu right = next, left = back;
+click = down, long press = ENTER, double click = back.
+
+**Touch** (main screen, menu, POCSAG, Voice, Spectrum, ISM decoder)
+- swipe up / down / left / right = one trackball move in that direction (on the main screen right = menu);
+- double tap = confirm (like ENTER); a single tap in the menu does nothing (no accidental changes);
+- on-screen buttons on the main screen and in the menu: **Wyślij** (send beacon), **Menu**, **Wyjdź** (exit);
+- a tap wakes the screen in ECO mode, closes the received-message popup and switches the flashlight off;
+- *2. Konfiguracja → Dotyk*: touch outside the maps on / off, two-point touch calibration.
+
+**Maps** (map, fox map, radiosonde map — touch always works here)
+- **Z / X** zoom out / in (0.5 m … 4 km per pixel), trackball or **W S A D** pan, **C** centre on my
+  position and follow, **N / B** next / previous station, **ENTER** details of the station nearest the
+  centre, **K** clear my track and frames (with a question), **Q** exit;
+- touch: tap a station or one of my frames = details, drag with one finger = pan,
+  **pinch with two fingers = zoom** (the place under the fingers stays under the fingers).
 
 ## Flashing
 

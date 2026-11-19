@@ -24,6 +24,27 @@ Zrzuty zrobione na T-Decku przez USB. Treść wiadomości i znaki innych stacji 
 | ![Głos](docs/screenshots/04_voice_codec2.png)<br>**GŁOS — wiadomości Codec2 przez LoRa** | ![Widmo](docs/screenshots/05_spectrum.png)<br>**WIDMO — analizator widma** | ![Radio70](docs/screenshots/06_radio70_fm.png)<br>**Radio70 — FM na SX1262** |
 | ![SSTV](docs/screenshots/11_sstv_screen.png)<br>**SSTV — odbiór i nadawanie** | ![Obraz SSTV](docs/screenshots/07_sstv_image.png)<br>**SSTV — obraz odebrany na T-Decku** | ![ISM](docs/screenshots/08_ism_weather.png)<br>**Dekoder ISM — czujniki 433 MHz** |
 
+### Lis, skaner PMR i radiosondy
+
+| | | |
+|:---:|:---:|:---:|
+| ![Skaner PMR](docs/screenshots/13_pmr_scanner.png)<br>**Skaner PMR446** | ![Miernik lisa](docs/screenshots/14_fox_meter.png)<br>**Miernik / lis** | ![Mapa lisa](docs/screenshots/15_fox_map.png)<br>**Mapa lisa — kratki siły sygnału** |
+| ![SONDA](docs/screenshots/16_radiosonde.png)<br>**SONDA — dekoder radiosond** | ![Mapa sondy](docs/screenshots/17_radiosonde_map.png)<br>**SONDA — tor lotu na mapie** | |
+
+- **Skaner** (w WIDMIE: **C**, **N** zmienia listę): PMR446 (16 kanałów) i dPMR446 (32 kanały) — zatrzymuje
+  się na aktywnym kanale i po 2 s ciszy skanuje dalej; 70 cm i pasmo radiosond — lista sygnałów ponad
+  blokadą. Góra/dół = wybór, **Z** = pomiń kanał, **ENTER** = miernik na kanale.
+- **Miernik / lis** (WIDMO: **M**): duży odczyt w dBm ze skalą S, historia 15 s, blokada z dźwiękiem BIP / TON
+  (szybciej / wyżej = silniej), tłumik ATT (**J / K**) mierzony sam, tryb względny (**Z**) do namiaru,
+  3 pamięci lisa (**Y / L**).
+- **Mapa lisa** (miernik: **M**): co sekundę, gdy lis nadaje, najmocniejszy odczyt trafia do kratki
+  ok. 11 × 11 m w miejscu, gdzie jesteś. Stała skala kolorów co 10 dB (fioletowy poniżej −110 dBm …
+  czerwony od −40 dBm), biały romb = najmocniejsze miejsce; u góry najlepszy odczyt z odległością
+  i azymutem. Polowanie zapisuje się w T-Decku (do 20 000 kratek), **K** = nowe polowanie.
+- **SONDA** (WIDMO: **R** na znaczniku albo **G** z listy skanera): RS41, M20, M10 / M10+, DFM-09/17 — typ
+  i polaryzację program szuka sam. Numer seryjny, ramka, bateria, satelity, czas UTC, pozycja, wysokość,
+  wznoszenie, prędkość i kurs; z własnym GPS także odległość, azymut i elewacja. **M** = tor lotu na mapie.
+
 ## Co dodaje ta wersja
 
 Wszystkie tryby są w **6. Dodatki**; w nawiasie skrót z ekranu głównego. Na każdym ekranie klawisz
@@ -47,6 +68,37 @@ dekoder pakietów (pogoda, telemetria, obiekty), stacje w pobliżu z azymutem, d
 blokada klawiatury, latarka, S.O.S. (Mic-E Emergency), panel WWW po polsku i czytelny na telefonie.
 
 Szczegółowa instrukcja obsługi: [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
+
+## Sterowanie
+
+**Klawiatura**
+- **W S A D** = kulka (góra, dół, w lewo, w prawo); **ENTER** = dalej / zatwierdź; **Q** albo **Backspace**
+  = wstecz na każdym ekranie. Przy wpisywaniu tekstu (wiadomości, znak, częstotliwość) W S A D i Q są
+  zwykłymi literami.
+- **I** na każdym ekranie = strona INFO z objaśnieniem klawiszy, kolorów i dotyku.
+- Cyfry i znaki: **Alt** + klawisz (nadruk na klawiszach); **Shift + $** = `=`. W polach częstotliwości
+  i RIC można literami: W E R S D F Z X C = 1…9, O = 0, M = kropka.
+- Skróty na ekranie głównym: **M** mapa, **P** POCSAG, **V** głos, **W** widmo, **R** Radio70, **S** SSTV,
+  **T** dekoder ISM, **G** informacje GPS, **B** blokada klawiatury, **K** podświetlenie klawiatury,
+  **L** latarka; **D**, ENTER albo kulka w prawo = menu (cyfry 1–6 wybierają pozycję).
+
+**Kulka** — góra / dół / w lewo / w prawo; w menu trackera w prawo = dalej, w lewo = wstecz;
+klik = w dół, długie wciśnięcie = ENTER, 2× klik = wstecz.
+
+**Dotyk** (ekran główny, menu, POCSAG, GŁOS, WIDMO, dekoder ISM)
+- przeciągnięcie w górę / w dół / w lewo / w prawo = jeden ruch kulki w tę stronę (na ekranie głównym
+  w prawo = menu);
+- dwuklik = zatwierdź (jak ENTER); pojedyncze stuknięcie w menu nic nie robi (bez przypadkowych zmian);
+- przyciski na ekranie głównym i w menu: **Wyślij** (beacon), **Menu**, **Wyjdź**;
+- stuknięcie budzi wygaszony ekran (ECO), zamyka okienko odebranej wiadomości i gasi latarkę;
+- *2. Konfiguracja → Dotyk*: dotyk poza mapami wł. / wył., kalibracja (dwa celowniki).
+
+**Mapy** (mapa, mapa lisa, mapa sondy — tu dotyk działa zawsze)
+- **Z / X** oddal / przybliż (0,5 m … 4 km na piksel), kulka albo **W S A D** = przesuwanie, **C** = środek
+  na mojej pozycji i śledzenie, **N / B** = następna / poprzednia stacja, **ENTER** = opis stacji najbliżej
+  środka, **K** = czyść mój ślad i ramki (z pytaniem), **Q** = wyjście;
+- dotyk: stuknięcie w stację albo moją ramkę = opis, przeciąganie jednym palcem = przesuwanie,
+  **dwa palce = zoom** (miejsce spod palców zostaje pod palcami).
 
 ## Wgrywanie
 
