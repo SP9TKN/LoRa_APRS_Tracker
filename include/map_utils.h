@@ -49,6 +49,13 @@ namespace MAP_Utils {
     void setDim(bool on);               // 16.11: przygaszenie mapy pod stacjami i sladem (#MAPDIM)
     void trackTick();
 
+    // 20.11 gra WYSCIGI: plansza z drog mapy (bufor RGB565 z zamienionymi bajtami jak sprite), grubosc/kolor kazdej klasy
+    bool renderForGame(uint16_t* buf, int w, int h, double lat, double lon, float mpp, const uint8_t* widthByClass,
+                       const uint16_t* colorByClass);
+    bool gameCenter(double& lat, double& lon);      // true = pozycja GPS, false = srodek ostatniego widoku mapy
+    struct GameTown { double lat, lon; float km; uint8_t cls; char name[24]; };
+    int  nearTowns(double lat, double lon, float radiusKm, GameTown* out, int maxN);   // miasta (klasy 0-2) od najblizszego
+
     // SONDA na mapie (14.11): SONDA -> M; dekoder podaje pozycje, WIDMO teksty paska gornego
     void sondeBegin();
     void sondeEnd();

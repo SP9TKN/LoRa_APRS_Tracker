@@ -40,6 +40,8 @@ namespace LoRa_Utils {
     ReceivedLoRaPacket receiveFromSleep();
     ReceivedLoRaPacket receivePacket();
     void sleepRadio();
+    void diagStats();                   // 20.11 DEV_DIAG #LORAST: ramki dobre / z bledem CRC / inne, RSSI i SNR
+    void diagNoise(uint32_t ms);        // 20.11 DEV_DIAG #LORANF ms: szum na kanale (GetRssiInst w odbiorze LoRa)
 
 }
 

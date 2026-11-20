@@ -1,4 +1,4 @@
-# T-Deck Plus: LoRa APRS + POCSAG + Voice + Spectrum + SSTV + Radio70
+# T-Deck Plus: LoRa APRS + POCSAG + Voice + Spectrum + SSTV + Radio70 + Racing
 
 > [!IMPORTANT]
 > **🇵🇱 This firmware is in Polish.** All menus, screens, INFO pages, the web panel and the user
@@ -47,6 +47,23 @@ Screenshots taken from the device over USB. Message contents and other stations'
   position, altitude, climb rate, speed and course; with own GPS also distance, bearing and elevation.
   **M** shows the flight track on the map; the last position is remembered.
 
+### Racing game — top-down cars on real streets, multiplayer over radio
+
+| | |
+|:---:|:---:|
+| ![Racing](docs/screenshots/18_racing.png)<br>**Race on streets from the offline map** | ![Racing lobby](docs/screenshots/19_racing_lobby.png)<br>**Lobby — players who joined by radio** |
+
+- The track is a 2 × 2 km board drawn from the offline map around your GPS position (without GPS: the
+  nearest town, **M** in the game menu picks another town), with 6 checkpoints on the roads and a
+  start/finish line. Grass and dirt roads are slower.
+- **Training** with two computer opponents that follow the roads, or a **race of 2–4 T-Decks over
+  radio**: one player hosts, the others join (**D**), the countdown starts on all of them at once and
+  everyone sees the same results.
+- Radio link: **GFSK 50 kbit/s on 434.300 MHz, 10 mW** (ISM band, under 10 % transmit time — measured
+  ~4 % for the host). The host sends the state of all cars 10 times per second and polls one player,
+  who replies at once — nobody transmits at the same time. LoRa APRS pauses during the game.
+- Cars collide and bounce, engine sound with gear changes, tyre squeal when sliding, crash sound.
+
 ## What this version adds
 
 All modes are in **6. Dodatki**; the shortcut key from the main screen is given in brackets. On every
@@ -57,10 +74,11 @@ screen the **I** key opens an INFO page explaining keys, colours and touch.
 | **Map** (M) | Offline map of Poland (OpenStreetMap): APRS stations with position history, own track and frames, station details, pinch zoom, track export to KML (Google Earth) |
 | **POCSAG** (P) | POCSAG pager 512 / 1200 / 2400 bps — receive and transmit, list of 50 messages (kept after restart), own RIC, group RIC, replies |
 | **Voice** (V) | Codec2 voice messages (700C … 3200) sent as LoRa packets, also via digipeater |
-| **Spectrum** (W) | Spectrum analyzer with waterfall, S-meter and **fox-hunting map**, PMR / dPMR / 70 cm scanner, **radiosonde decoder** (RS41, M20, M10, DFM) |
-| **Radio70** (R) | FM receive and transmit using the SX1262 LoRa chip: channels, memories, squelch, power setting |
-| **SSTV** (S) | Receive (from Radio70 or the microphone) and transmit SSTV images: Martin M1, Scottie S1, Robot 36, PD90 with VIS header |
-| **ISM decoder** (T) | 433 MHz temperature sensors, weather stations and remotes (rtl_433 decoders), weather charts, 24 h list |
+| **Spectrum** (W) | Spectrum analyzer with waterfall, S-meter and **fox-hunting map**, PMR / dPMR / 70 cm scanner (**R** = listen to the selected channel in Radio70), **radiosonde decoder** (RS41, M20, M10, DFM) |
+| **Radio70** (R) | FM receive and transmit using the SX1262 LoRa chip: channels, memories, squelch (SQL), power setting |
+| **SSTV** (S) | Receive (from Radio70 or the microphone) and transmit SSTV images: Martin M1, Scottie S1, Robot 36, PD90 with VIS header; frequency memories shared with Radio70 |
+| **ISM decoder** (T) | Temperature sensors, weather stations and remotes: **N** = frequency (433.92 / 433.42 / 868.3 / 315 MHz), **F** = modulation on that frequency — OOK (rtl_433 decoders), FSK Bresser 7-in-1, FSK Ecowitt / Fine Offset; weather charts, 24 h list |
+| **Racing** (J) | Top-down car race on real streets from the map: training with computer opponents or 2–4 T-Decks over radio (see above) |
 | **GPS info** (G) | Sky view (all GNSS systems), position, altitude, speed, Maidenhead locator |
 | **WiFi / BT analyzer** | 2.4 GHz WiFi networks and Bluetooth LE devices (including trackers) |
 
@@ -68,6 +86,13 @@ screen the **I** key opens an INFO page explaining keys, colours and touch.
 on the main screen, UTC / Polish local time (DST handled), echo of own frames via digipeater, readable
 packet decoder (weather, telemetry, objects), nearby stations with bearing, sounds through the speaker,
 keyboard lock, flashlight, S.O.S. (Mic-E Emergency), web panel in Polish and usable on a phone.
+
+**Changes on 2026-11-20:** racing game; ISM decoder keys reorganised (N frequency, F modulation, no
+mixed mode); Spectrum scale keys: **Y / J** = smaller / lower trace, **U / K** = larger / higher;
+"SQL" instead of "blokada" on all screens; scanner **R** → Radio70, scanner SQL on **K / L**; SSTV
+frequency entry **F** then **M** = Radio70 memories; Radio70 / SSTV settings no longer flicker or wait
+for the next transmission; voice messages work again after using the ISM decoder (memory); the map
+ignores a single trackball step caused by vibration; reset reason logged for diagnostics.
 
 Detailed user manual (Polish): [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
 
@@ -81,8 +106,8 @@ Detailed user manual (Polish): [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
 - Digits and symbols: **Alt** + key (printed on the keys); **Shift + $** types `=`. In frequency and RIC
   fields letters work as digits: W E R S D F Z X C = 1…9, O = 0, M = decimal point.
 - Main screen shortcuts: **M** map, **P** POCSAG, **V** voice, **W** spectrum, **R** Radio70, **S** SSTV,
-  **T** ISM decoder, **G** GPS info, **B** keyboard lock, **K** keyboard backlight, **L** flashlight;
-  **D**, ENTER or trackball right = menu (digits 1–6 choose a menu item).
+  **T** ISM decoder, **G** GPS info, **J** racing, **B** keyboard lock, **K** keyboard backlight,
+  **L** flashlight; **D**, ENTER or trackball right = menu (digits 1–6 choose a menu item).
 
 **Trackball** — up / down / left / right; in the tracker menu right = next, left = back;
 click = down, long press = ENTER, double click = back.
@@ -101,10 +126,16 @@ click = down, long press = ENTER, double click = back.
 - touch: tap a station or one of my frames = details, drag with one finger = pan,
   **pinch with two fingers = zoom** (the place under the fingers stays under the fingers).
 
+**Racing** — **A / D** steer (each press turns for ~0.15 s; the T-Deck keyboard does not report key
+release), **I** more throttle, **K** less throttle / brake (5 steps, the car keeps the chosen one),
+**SPACE** handbrake (slide), **R** back to the last checkpoint, **Q** back. Game menu: **T** training,
+**Z** host a race, **D** join a race, **K / L** laps, **M** another town, **V** sound volume.
+
 ## Flashing
 
 A ready image is in **[Releases](../../releases)**: a single file written **at address 0x0**
-(bootloader, partition table, firmware and map in one file).
+(bootloader, partition table, firmware and map in one file). **Updating from the 2026-11-19 release:**
+write only the program file **at 0x10000** — settings, track and messages stay.
 
 > **Note:** flashing erases the T-Deck memory (callsign, LoRa profiles, track, messages). Save your
 > configuration first: web panel → Administracja → Kopia zapasowa → Pobierz (backup download).

@@ -393,6 +393,188 @@ namespace MAP_Utils {
         }
     }
 
+    // ------------------------------------------------------------------ 20.11: plansza gry WYSCIGI (game_utils)
+
+    // gruba linia (promien r px) do bufora W x H; kolor juz z zamienionymi bajtami jak bufor sprite
+    void gThick(uint16_t* buf, int W, int H, float x0, float y0, float x1, float y1, float r, uint16_t col) {
+        int bx0 = (int)floorf(fminf(x0, x1) - r), bx1 = (int)ceilf(fmaxf(x0, x1) + r);
+        int by0 = (int)floorf(fminf(y0, y1) - r), by1 = (int)ceilf(fmaxf(y0, y1) + r);
+        if (bx1 < 0 || by1 < 0 || bx0 >= W || by0 >= H) return;
+        if (bx0 < 0) bx0 = 0;
+        if (by0 < 0) by0 = 0;
+        if (bx1 >= W) bx1 = W - 1;
+        if (by1 >= H) by1 = H - 1;
+        const float dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy, r2 = r * r;
+        for (int y = by0; y <= by1; y++) {
+            uint16_t* row = buf + (size_t)y * W;
+            const float py = y + 0.5f - y0;
+            for (int x = bx0; x <= bx1; x++) {
+                const float px = x + 0.5f - x0;
+                float t = L2 > 0.0f ? (px * dx + py * dy) / L2 : 0.0f;
+                if (t < 0.0f) t = 0.0f;
+                else if (t > 1.0f) t = 1.0f;
+                const float ex = px - t * dx, ey = py - t * dy;
+                if (ex * ex + ey * ey <= r2) row[x] = col;
+            }
+        }
+    }
+
+    // drogi i wody mapy do bufora gry: srodek lat/lon, m_pp metrow na piksel, grubosc [px] i kolor (RGB565) kazdej klasy
+    // (grubosc 0 = klasa pominieta); kolejnosc: wody, polne/sciezki, ulice i powiatowe, wojewodzkie/krajowe, ekspresowe
+    bool renderForGame(uint16_t* buf, int W, int H, double lat, double lon, float m_pp, const uint8_t* wcls,
+                       const uint16_t* ccls) {
+        openMap();
+        if (mapState != 1 || !buf || !mapBase) return false;
+        const double kyg = 111132.0 / m_pp, kxg = 111320.0 * cos(lat * DEG_TO_RAD) / m_pp;
+        const double latMax = lat + (H / 2.0) / kyg, latMin = lat - (H / 2.0) / kyg;
+        const double lonMin = lon - (W / 2.0) / kxg, lonMax = lon + (W / 2.0) / kxg;
+        static const uint8_t PASS[5][3] = {{0, 1, 2}, {11, 12, 13}, {9, 10, 255}, {4, 5, 255}, {6, 7, 255}};
+        for (int pass = 0; pass < 5; pass++) {
+            for (int lvl = 0; lvl < 2; lvl++) {
+                uint32_t idxOff;
+                double la0, lo0, dla, dlo;
+                int nx, ny;
+                if (lvl == 0) {                         // drogi lokalne regionu (TDMAP02)
+                    if (!hasLv2) continue;
+                    idxOff = lv2.idx;
+                    la0 = lv2.lat0 * 1e-5;
+                    lo0 = lv2.lon0 * 1e-5;
+                    dla = lv2.dlat * 1e-5;
+                    dlo = lv2.dlon * 1e-5;
+                    nx = lv2.nx;
+                    ny = lv2.ny;
+                } else {                                // drogi glowne, dokladny poziom
+                    const LevelHdr& L = hdr.lv[1];
+                    idxOff = L.idx;
+                    la0 = hdr.lat0 * 1e-5;
+                    lo0 = hdr.lon0 * 1e-5;
+                    dla = L.dlat * 1e-5;
+                    dlo = L.dlon * 1e-5;
+                    nx = L.nx;
+                    ny = L.ny;
+                }
+                int ty0 = (int)floor((latMin - la0) / dla), ty1 = (int)floor((latMax - la0) / dla);
+                int tx0 = (int)floor((lonMin - lo0) / dlo), tx1 = (int)floor((lonMax - lo0) / dlo);
+                if (ty1 < 0 || tx1 < 0 || ty0 >= ny || tx0 >= nx) continue;
+                if (ty0 < 0) ty0 = 0;
+                if (tx0 < 0) tx0 = 0;
+                if (ty1 >= ny) ty1 = ny - 1;
+                if (tx1 >= nx) tx1 = nx - 1;
+                const uint8_t* idx = mapBase + idxOff;
+                for (int ty = ty0; ty <= ty1; ty++) {
+                    for (int tx = tx0; tx <= tx1; tx++) {
+                        const uint32_t t = (uint32_t)ty * nx + tx;
+                        const uint32_t a = rd32(idx + 4 * t), b = rd32(idx + 4 * (t + 1));
+                        if (a >= b || b > hdr.total) continue;
+                        const uint8_t* p = mapBase + a;
+                        const uint8_t* e = mapBase + b;
+                        const double sx0 = W / 2.0 + (lo0 + tx * dlo - lon) * kxg, fx = dlo * kxg / 65535.0;
+                        const double sy0 = H / 2.0 - (la0 + ty * dla - lat) * kyg, fy = dla * kyg / 65535.0;
+                        while (p < e) {
+                            const uint8_t c = p[0];
+                            if (c & 0x80) {             // miejscowosc - w grze bez napisow
+                                p += 6 + p[5];
+                                continue;
+                            }
+                            const uint16_t n = rd16(p + 1);
+                            const uint8_t* q = p + 3;
+                            p = q + 4 * (uint32_t)n;
+                            if (p > e || c > 13 || !wcls[c]) continue;
+                            if (PASS[pass][0] != c && PASS[pass][1] != c && PASS[pass][2] != c) continue;
+                            const float r = wcls[c] * 0.5f;
+                            const uint16_t col = (uint16_t)((ccls[c] >> 8) | (ccls[c] << 8));
+                            float px = (float)(sx0 + rd16(q) * fx), py = (float)(sy0 - rd16(q + 2) * fy);
+                            for (uint16_t i = 1; i < n; i++) {
+                                q += 4;
+                                const float x = (float)(sx0 + rd16(q) * fx), y = (float)(sy0 - rd16(q + 2) * fy);
+                                gThick(buf, W, H, px, py, x, y, r, col);
+                                px = x;
+                                py = y;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    bool gameCenter(double& lat, double& lon) {     // true = moja pozycja GPS; false = srodek ostatniego widoku mapy
+        if (ownPos(lat, lon)) return true;
+        if (viewLoaded) {
+            lat = cLat;
+            lon = cLon;
+            return false;
+        }
+        Preferences pr;
+        pr.begin("mapa", true);
+        lat = pr.getDouble("lat", 52.0);
+        lon = pr.getDouble("lon", 19.0);
+        pr.end();
+        return false;
+    }
+
+    int nearTowns(double lat, double lon, float radiusKm, GameTown* out, int maxN) {     // 20.11: trasy gry w miastach
+        openMap();
+        if (mapState != 1 || !mapBase || maxN <= 0) return 0;
+        int n = 0;
+        const double kLon = 111.320 * cos(lat * DEG_TO_RAD), dLat = radiusKm / 111.132, dLon = radiusKm / kLon;
+        for (int lvl = 0; lvl < 2; lvl++) {
+            const LevelHdr& L = hdr.lv[lvl];
+            const double la0 = hdr.lat0 * 1e-5, lo0 = hdr.lon0 * 1e-5, dla = L.dlat * 1e-5, dlo = L.dlon * 1e-5;
+            int ty0 = (int)floor((lat - dLat - la0) / dla), ty1 = (int)floor((lat + dLat - la0) / dla);
+            int tx0 = (int)floor((lon - dLon - lo0) / dlo), tx1 = (int)floor((lon + dLon - lo0) / dlo);
+            if (ty1 < 0 || tx1 < 0 || ty0 >= L.ny || tx0 >= L.nx) continue;
+            if (ty0 < 0) ty0 = 0;
+            if (tx0 < 0) tx0 = 0;
+            if (ty1 >= L.ny) ty1 = L.ny - 1;
+            if (tx1 >= L.nx) tx1 = L.nx - 1;
+            const uint8_t* idx = mapBase + L.idx;
+            for (int ty = ty0; ty <= ty1; ty++)
+                for (int tx = tx0; tx <= tx1; tx++) {
+                    const uint32_t t = (uint32_t)ty * L.nx + tx;
+                    const uint32_t a = rd32(idx + 4 * t), b = rd32(idx + 4 * (t + 1));
+                    if (a >= b || b > hdr.total) continue;
+                    const uint8_t* p = mapBase + a;
+                    const uint8_t* e = mapBase + b;
+                    while (p < e) {
+                        const uint8_t c = p[0];
+                        if (!(c & 0x80)) {              // linia: pomin
+                            p += 3 + 4 * (uint32_t)rd16(p + 1);
+                            continue;
+                        }
+                        const uint8_t cls = c & 0x7F, len = p[5];
+                        if (cls <= 2 && p + 6 + len <= e) {
+                            const double plat = la0 + (ty + rd16(p + 3) / 65535.0) * dla;
+                            const double plon = lo0 + (tx + rd16(p + 1) / 65535.0) * dlo;
+                            const double dy = (plat - lat) * 111.132, dx = (plon - lon) * kLon;
+                            const float km = (float)sqrt(dx * dx + dy * dy);
+                            char nm[24];
+                            const int m = len < 23 ? len : 23;
+                            memcpy(nm, p + 6, m);
+                            nm[m] = 0;
+                            bool dup = false;
+                            for (int i = 0; i < n; i++) if (!strcmp(out[i].name, nm)) dup = true;
+                            if (!dup && km <= radiusKm && (n < maxN || km < out[n - 1].km)) {
+                                int i = n < maxN ? n++ : n - 1;     // wstawienie od najblizszego
+                                while (i > 0 && out[i - 1].km > km) {
+                                    out[i] = out[i - 1];
+                                    i--;
+                                }
+                                out[i].lat = plat;
+                                out[i].lon = plon;
+                                out[i].km = km;
+                                out[i].cls = cls;
+                                memcpy(out[i].name, nm, sizeof(nm));
+                            }
+                        }
+                        p += 6 + len;
+                    }
+                }
+        }
+        return n;
+    }
+
     void drawMapData() {
         if (hasLv2 && mpp <= LV2_MAX)                   // drogi lokalne regionu pod drogami glownymi
             drawLevel(lv2.idx, lv2.lat0 * 1e-5, lv2.lon0 * 1e-5, lv2.dlat * 1e-5, lv2.dlon * 1e-5, lv2.nx, lv2.ny);
@@ -1796,12 +1978,12 @@ namespace MAP_Utils {
             txt(3, 12, sdTop2.substring(0, 52), 0xFFE0);
         } else if (fox) {
             String l1 = "LIS " + String(heatHz / 1000000.0, 4) + " MHz  teraz " + String((int)lroundf(foxLvl)) +
-                        " dBm  blokada " + String(foxSql);
+                        " dBm  SQL " + String(foxSql);
             String l2;
             if (!me) {
                 l2 = "brak GPS: pomiary nie sa zapisywane";
             } else if (heatBest < 0) {
-                l2 = "kratek 0: czekam na sygnal lisa (ponad blokada)";
+                l2 = "kratek 0: czekam na sygnal lisa (ponad SQL)";
             } else {
                 const HeatCell& c = heat[heatBest];
                 double d, az;
@@ -2274,16 +2456,47 @@ namespace MAP_Utils {
     uint8_t     joyLastKey = 0;
     uint32_t    joyLastMs  = 0;
 
-    void joystick(char key) {
-        uint8_t k = (uint8_t)key;
-        uint32_t t = millis();
-        if (k == joyLastKey && t - joyLastMs < 150) return;
-        joyLastKey = k;
-        joyLastMs  = t;
+    // 20.11 (uzytkownik: "na ekranie mapy bez zadnego dotykania czasem sam ekran sie przesuwa ... wina kulki, ktora przy
+    // wibracji przesuwa sie o krok"): krok kulki przesuwa mape o 1/4 ekranu, wiec pojedynczy impuls czujnika od drgan
+    // (stol, samochod) bylo widac od razu. Po >= 1,5 s spokoju pierwszy krok tylko "uzbraja": mapa rusza dopiero, gdy
+    // w ciagu 0,6 s przyjdzie drugi krok w TYM SAMYM kierunku (wtedy oba = 2 przesuniecia, jak dotad). Dalsze kroki
+    // tego samego toczenia bez zmian. Dotyczy tylko kulki (WASD i dotyk ida inna droga).
+    uint32_t    joyArmMs = 0, joyMoveMs = 0;
+    uint8_t     joyArmKey = 0;
+    uint32_t    joyIgnored = 0;                     // pojedyncze impulsy odrzucone (DIAG #MAPJOY)
+
+    void joyPush(uint8_t k) {
         uint8_t next = (joyHead + 1) & 7;
         if (next == joyTail) return;
         joyQ[joyHead] = k;
         joyHead = next;
+    }
+
+    void joystick(char key) {
+        uint8_t k = (uint8_t)key;
+        uint32_t t = millis();
+        const bool dirKey = k == 180 || k == 181 || k == 182 || k == 183;
+        if (dirKey && t - joyMoveMs > 1500) {       // kulka spoczywala: pojedynczy krok nie przesuwa
+            if (!(joyArmKey == k && t - joyArmMs < 600)) {
+                joyIgnored++;                       // uzbrojony; para go zdejmie z licznika
+                joyArmKey = k;
+                joyArmMs  = t;
+                return;
+            }
+            if (joyIgnored) joyIgnored--;
+            joyArmKey = 0;
+            joyMoveMs = t;
+            joyLastKey = k;
+            joyLastMs  = t;
+            joyPush(k);                             // uzbrojony + biezacy = dwa kroki (jak bez filtra)
+            joyPush(k);
+            return;
+        }
+        if (dirKey) joyMoveMs = t;
+        if (k == joyLastKey && t - joyLastMs < 150) return;
+        joyLastKey = k;
+        joyLastMs  = t;
+        joyPush(k);
     }
 
     void buttonClick() { processKey((char)13); }
@@ -2500,6 +2713,7 @@ namespace MAP_Utils {
         Serial.printf("#MAP slad %d/%d, kratki %d/%d (%.4f MHz), plik %s, sonda %d pkt, mapa %s\n", trkN, trkCap, heatN, heatCap,
                       heatHz / 1e6, SPIFFS.exists(HEAT_FILE) ? "jest" : "brak", sdN,
                       mapState == 1 ? (hasLv2 ? "TDMAP02" : "TDMAP01") : (mapState == 0 ? "brak/blad" : "nieotwarta"));
+        Serial.printf("#MAPJOY pojedyncze_kroki_kulki_odrzucone=%lu\n", (unsigned long)joyIgnored);
     }
     #endif
 

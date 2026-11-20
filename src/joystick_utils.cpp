@@ -45,6 +45,9 @@
 #ifdef HAS_WIFIBT
     #include "wifibt_utils.h"           // 15.11: Dodatki -> Analizator WiFi / BT
 #endif
+#ifdef HAS_GAME
+    #include "game_utils.h"             // 20.11: Dodatki -> Wyscigi
+#endif
 
 extern  int                     menuDisplay;
 extern  uint32_t                refreshDisplayTime;
@@ -68,7 +71,6 @@ typedef void (*DirectionFunc)();
         volatile uint32_t   lastDirMs[4]        = {0, 0, 0, 0};
         volatile uint32_t   lastAnyMs           = 0;
         volatile int8_t     lastDir             = -1;
-
         bool IRAM_ATTR acceptDir(uint8_t d) {
             uint32_t t = millis();
             if (t - lastDirMs[d] < DIR_GAP_MS[d]) return false;
@@ -132,6 +134,12 @@ typedef void (*DirectionFunc)();
         }
 
         bool pocsagJoystick(char key) {                 // POCSAG / VOICE / WIDMO: kierunek do ich kolejki
+            #ifdef HAS_GAME
+                if (GAME_Utils::isActive()) {           // 20.11: gra (juz w petli glownej - od razu)
+                    GAME_Utils::joystick(key);
+                    return true;
+                }
+            #endif
             #ifdef HAS_RADIO70
                 if (RADIO70_Utils::isActive()) {        // 17.11: Radio70 - kolejka, obsluga w petli
                     RADIO70_Utils::joystick(key);

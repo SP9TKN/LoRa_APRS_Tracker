@@ -384,6 +384,12 @@ namespace LoRa_Utils {
         return receivedLoraPacket;
     }
 
+    // 20.11: liczniki odbioru (od startu) - ramki z bledem CRC to slabe sygnaly, ktore radio slyszalo, ale nie zdekodowalo
+    uint32_t stRxOk = 0, stRxCrc = 0, stRxErr = 0;
+    int32_t  stRssiSum = 0;
+    float    stSnrSum = 0.0f, stSnrMin = 99.0f;
+    int16_t  stRssiMin = 0, stRssiMax = -200;
+
     ReceivedLoRaPacket receivePacket() {
         ReceivedLoRaPacket receivedLoraPacket;
         String packet = "";
@@ -404,10 +410,21 @@ namespace LoRa_Utils {
                         receivedLoraPacket.rssi       = radio.getRSSI();
                         receivedLoraPacket.snr        = radio.getSNR();
                         receivedLoraPacket.freqError  = radio.getFrequencyError();
+                        stRxOk++;
+                        stRssiSum += receivedLoraPacket.rssi;
+                        stSnrSum  += receivedLoraPacket.snr;
+                        if (receivedLoraPacket.snr < stSnrMin) stSnrMin = receivedLoraPacket.snr;
+                        if (receivedLoraPacket.rssi < stRssiMin) stRssiMin = receivedLoraPacket.rssi;
+                        if (receivedLoraPacket.rssi > stRssiMax) stRssiMax = receivedLoraPacket.rssi;
                     }
                 } else {
+                    if (state == RADIOLIB_ERR_CRC_MISMATCH) stRxCrc++;
+                    else stRxErr++;
                     Serial.print(F("Rx failed, code "));   // 7 = CRC mismatch
                     Serial.println(state);
+                    #ifdef DEV_DIAG
+                        Serial.printf("#LORAERR kod=%d rssi=%.0f snr=%.1f\n", state, radio.getRSSI(), radio.getSNR());
+                    #endif
                 }
             }
         }
@@ -416,6 +433,37 @@ namespace LoRa_Utils {
 
     void sleepRadio() {
         radio.sleep();
+    }
+
+    void diagStats() {
+        Serial.printf("#LORAST dobre=%lu crc=%lu inne=%lu rssi_sr=%.1f min=%d max=%d snr_sr=%.1f snr_min=%.1f czest=%.4f SF%d\n",
+                      (unsigned long)stRxOk, (unsigned long)stRxCrc, (unsigned long)stRxErr,
+                      stRxOk ? (double)stRssiSum / stRxOk : 0.0, stRxOk ? (int)stRssiMin : 0, stRxOk ? (int)stRssiMax : 0,
+                      stRxOk ? (double)(stSnrSum / stRxOk) : 0.0, stRxOk ? (double)stSnrMin : 0.0,
+                      currentLoRaType ? currentLoRaType->frequency / 1e6 : 0.0, currentLoRaType ? currentLoRaType->spreadingFactor : 0);
+    }
+
+    void diagNoise(uint32_t ms) {                   // tracker w odbiorze: chwilowy RSSI co ~2 ms (zajety kanal tez wchodzi)
+        if (ms > 20000) ms = 20000;
+        static float v[4000];
+        int n = 0;
+        const uint32_t t0 = millis();
+        while (millis() - t0 < ms && n < 4000) {
+            v[n++] = radio.getRSSI(false);
+            delay(2);
+        }
+        if (!n) return;
+        for (int i = 1; i < n; i++) {               // sortowanie przez wstawianie (do 4000 probek, raz na test)
+            const float x = v[i];
+            int j = i - 1;
+            while (j >= 0 && v[j] > x) {
+                v[j + 1] = v[j];
+                j--;
+            }
+            v[j + 1] = x;
+        }
+        Serial.printf("#LORANF n=%d min=%.1f p10=%.1f med=%.1f p90=%.1f max=%.1f dBm\n", n, (double)v[0], (double)v[n / 10],
+                      (double)v[n / 2], (double)v[n * 9 / 10], (double)v[n - 1]);
     }
 
 }

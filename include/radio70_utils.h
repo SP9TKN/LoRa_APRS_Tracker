@@ -44,6 +44,7 @@ namespace RADIO70_Utils {
     bool extTxDone();                           // generator doszedl do konca (nie przerwane)
     void extRows(int y0, int y1);               // wyslij wiersze bufora ekranu (przy odbiorze bez luk w fonii)
     void extRect(int x0, int x1, int y0, int y1);   // prostokat (tez w czasie nadawania SSTV - w stalych tonach)
+    void extPushRect(int x0, int x1, int y0, int y1);   // 20.11: od razu przez szyne (po klawiszu; krotka luka w fonii)
     bool extBusTake(uint32_t ms);               // szyna SPI dla karty SD (przy odbiorze: luka w fonii)
     void extBusGive();
     void extBeep(uint16_t hz, uint16_t ms);     // sygnal dzwiekowy (glosnik silnika albo zwykly)
@@ -52,6 +53,10 @@ namespace RADIO70_Utils {
     bool extMicOk();                            // mikrofon otwarty i zadanie czyta
     bool extRowsIdle();                         // nic nie czeka na wyslanie
     void extPushAll();                          // pelny obraz
+
+    int  memCount();                            // 20.11: pamieci Radio70 (PMR 1-16 + M1-M20) - SSTV "M" przy MHz
+    bool memEntry(int k, uint32_t& hz, uint8_t& w, String& name);   // false = pusta pozycja (name i tak wypelnione)
+    void enterAt(uint32_t hz, uint8_t w);       // 20.11: Radio70 od razu na czestotliwosci (skaner WIDMO, klawisz R)
 
 }
 

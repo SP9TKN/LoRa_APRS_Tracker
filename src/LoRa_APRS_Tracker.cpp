@@ -37,6 +37,8 @@
              (donations : http://paypal.me/richonguzman)
 ____________________________________________________________________*/
 
+#include <Preferences.h>        // 20.11: powod restartu (NVS "diag")
+#include <esp_system.h>
 #include <BluetoothSerial.h>
 #include <APRSPacketLib.h>
 #include <TinyGPS++.h>
@@ -85,6 +87,9 @@ extern bool disableGPS;               // power_utils.cpp (14.11: GPSCFG tylko z 
 #endif
 #ifdef HAS_SSTV
     #include "sstv_utils.h"
+#endif
+#ifdef HAS_GAME
+    #include "game_utils.h"
 #endif
 #ifdef HAS_MAP
     #include "map_utils.h"
@@ -149,7 +154,42 @@ logging::Logger                     logger;
 
 extern bool gpsIsActive;
 
+// 20.11 (uzytkownik: "raz mi sie urzadzenie zresetowalo"): powod kazdego restartu do NVS "diag" - ostatni NIEZWYKLY
+// (blad programu / watchdog / spadek napiecia) zostaje z numerem startu; odczyt #I (wersja testowa) albo z kopii NVS
+uint8_t  bootReason = 0, badReason = 0;
+uint16_t bootNo = 0, badBoot = 0, badCount = 0;
+uint8_t  bootHist[8] = {0};                     // powody 8 ostatnich startow (najnowszy pierwszy)
+
+static void bootRecord() {
+    const esp_reset_reason_t rr = esp_reset_reason();
+    bootReason = (uint8_t)rr;
+    Preferences p;
+    if (!p.begin("diag", false)) return;
+    bootNo = p.getUShort("boots", 0) + 1;
+    p.putUShort("boots", bootNo);
+    if (p.getBytes("hist", bootHist, sizeof(bootHist)) != sizeof(bootHist)) memset(bootHist, 0, sizeof(bootHist));
+    memmove(bootHist + 1, bootHist, sizeof(bootHist) - 1);
+    bootHist[0] = (uint8_t)rr;
+    p.putBytes("hist", bootHist, sizeof(bootHist));
+    if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT ||
+        rr == ESP_RST_BROWNOUT) {
+        p.putUChar("bad", (uint8_t)rr);
+        p.putUShort("badBoot", bootNo);
+        p.putUShort("badN", p.getUShort("badN", 0) + 1);
+    }
+    if (p.getUShort("badN", 0) && p.getUChar("bad", 0) == ESP_RST_UNKNOWN) {   // 20.11 h1: reset z esptool liczony jako
+        p.remove("bad");                                                    // zly - jednorazowe sprzatanie wpisu
+        p.remove("badBoot");
+        p.remove("badN");
+    }
+    badReason = p.getUChar("bad", 0);
+    badBoot   = p.getUShort("badBoot", 0);
+    badCount  = p.getUShort("badN", 0);
+    p.end();
+}
+
 void setup() {
+    bootRecord();
     #if defined(BOARD_HAS_PSRAM) && defined(TTGO_T_DECK_PLUS)
         // 14.11: PSRAM 8 MB wlaczony - przydzialy ponizej 100 KB zostaja w RAM wewnetrznej jak dotad (Codec2, WiFi,
         // bufory DMA); od 100 KB w PSRAM: bufor ekranu 150 KB (zwalnia RAM na nagrywanie GLOSU) + slad, kratki, sonda
@@ -336,6 +376,27 @@ void loop() {
                 TOUCH_Utils::loop();
             #endif
             RADIO70_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_GAME
+        if (GAME_Utils::isActive()) {       // 20.11: Wyscigi (radio GFSK ISM), bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();
+            #endif
+            GAME_Utils::loop();
             if (gpsIsActive) {
                 GPS_Utils::getData();
                 GPS_Utils::setDateFromData();

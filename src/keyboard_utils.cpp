@@ -35,13 +35,18 @@
 #include "notification_utils.h"
 #include "display.h"
 #include "utils.h"
+#ifdef HAS_GAME
+    #include "game_utils.h"                 // 20.11: Dodatki -> Wyscigi
+#endif
 #ifdef HAS_GPSINFO
     #include "gpsinfo_utils.h"
 #endif
 #ifdef HAS_WIFIBT
     #include "wifibt_utils.h"
 #endif
-#if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
+#if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME)
+    #define EXTRAS_LAST 75                      // 20.11: + Wyscigi (75)
+#elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
     #define EXTRAS_LAST 74                      // 18.11: + Radio70 (73), SSTV (74)
 #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70)
     #define EXTRAS_LAST 73                      // 18.11: + Radio70 (73) - z menu glownego do Dodatkow
@@ -860,6 +865,11 @@ namespace KEYBOARD_Utils {
             SSTV_Utils::enter();
         }
         #endif
+        #ifdef HAS_GAME
+        else if (menuDisplay == 75) {               // 20.11: Dodatki -> Wyscigi
+            GAME_Utils::enter();
+        }
+        #endif
         #endif
 
         else if (menuDisplay == 9000) {
@@ -942,6 +952,12 @@ namespace KEYBOARD_Utils {
             displayTime = millis();
             displayState = true;
         }
+        #ifdef HAS_GAME
+            if (GAME_Utils::isActive()) {               // 20.11: Wyscigi - wlasne klawisze
+                GAME_Utils::processKey(key);
+                return;
+            }
+        #endif
         #ifdef HAS_RADIO70
             if (RADIO70_Utils::isActive()) {            // 17.11: Radio70 - wlasne klawisze (spacja = nadawanie)
                 RADIO70_Utils::processKey(key);
@@ -1050,6 +1066,12 @@ namespace KEYBOARD_Utils {
         #ifdef HAS_RADIO70
             if (menuDisplay == 0 && (key == 'r' || key == 'R')) {     // 17.11: R = Radio70 (FM 70 cm / PMR)
                 RADIO70_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_GAME
+            if (menuDisplay == 0 && (key == 'j' || key == 'J')) {     // 20.11: J = Wyscigi (jazda)
+                GAME_Utils::enter();
                 return;
             }
         #endif

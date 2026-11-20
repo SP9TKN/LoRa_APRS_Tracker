@@ -19,11 +19,25 @@ skrót z ekranu głównego):
   Dekoder ISM (T)       czujniki temperatury, stacje pogody i piloty 433 MHz
   Informacje GPS (G)    satelity na niebie, pozycja, wysokość, prędkość
   Analizator WiFi / BT  sieci WiFi 2,4 GHz i urządzenia Bluetooth LE (też lokalizatory)
+  Radio70 (R)           FM 70 cm / PMR na układzie SX1262 (odbiór i nadawanie)
+  SSTV (S)              obrazy SSTV – odbiór i nadawanie
+  Wyscigi (J)           gra: auta z góry na ulicach z mapy, wyścig przez radio   -> rozdz. 14
 Na KAŻDYM ekranie klawisz I otwiera stronę INFO z objaśnieniami (kolory, klawisze, dotyk).
 
 MAPA i analizatory nie zajmują radia LoRa – tracker dalej odbiera i nadaje APRS.
 Radio LoRa w T-Decku jest jedno: w POCSAG, GŁOS, WIDMO i DEKODERZE ISM tracker LoRa APRS stoi
 (bez beaconów i wiadomości APRS). Po włączeniu T-Deck zawsze startuje jako zwykły tracker.
+
+NOWE 20.11:
+  - WYŚCIGI: auta z góry na ulicach z mapy, trening z komputerem albo 2–4 T-Decki przez radio
+    (GFSK 434,300 MHz, 10 mW), zderzenia, dźwięk silnika                         -> rozdz. 14
+  - DEKODER ISM: N = częstotliwość, F = modulacja na tej częstotliwości (OOK / FSK Bresser /
+    FSK Ecowitt), bez trybu mieszanego                                           -> rozdz. 9
+  - WIDMO: Y / J = wykres niżej / mniejszy, U / K = wyżej / większy; skaner: R = Radio70 na
+    wybranym kanale, SQL na K / L                                                -> rozdz. 8
+  - „SQL” zamiast „blokada” na wszystkich ekranach; SSTV: F, potem M = pamięci Radio70
+  - GŁOS nagrywa i odtwarza także po użyciu dekodera ISM (było: brak pamięci)
+  - MAPA: pojedynczy krok kulki od drgań (stół, samochód) nie przesuwa mapy
 
 NOWE W v4 (wobec v3 z 14.11):
   - JEDEN plik do wgrania, zawsze od adresu 0x0                                 -> rozdz. 1
@@ -161,6 +175,7 @@ Ekran dotykowy rozpoznaje kilka palców – dwa palce działają na mapach (zoom
 
 SKRÓTY NA EKRANIE GŁÓWNYM TRACKERA (tylko tam):
   M = MAPA     P = POCSAG     V = GŁOS     W = WIDMO     T = DEKODER ISM
+  R = Radio70     S = SSTV     J = WYŚCIGI (rozdz. 14)
   G = Informacje GPS     I = INFO     B = blokada klawiatury (rozdz. 4)
   K = podświetlenie klawiatury     L = latarka (rozdz. 4)
   D, ENTER albo kulka w prawo = menu
@@ -389,8 +404,8 @@ WIDMO (ekran główny): wykres poziomu w czasie przemiatania, pod nim wodospad (
                           kreski = szerokość pasma odbiornika (widać po przybliżeniu)
   P         znacznik na najsilniejszy sygnał
   Z / X     Z = oddal, X = przybliż (szerokość zakresu w nagłówku; oddala aż do 150–960 MHz)
-  Y / U     podłoga skali w dół / w górę (co 5 dB)
-  J / K     wysokość skali w dB mniejsza / większa (20–120 dB)
+  Y / U     wykres niżej / wyżej (podłoga skali w górę / w dół co 5 dB)
+  J / K     wykres mniejszy / większy (wysokość skali w dB większa / mniejsza, 20–120 dB)
   N         zakres: 70 cm (430–440) / 446 (PMR) / Sondy (400–406,5) / własny
   O         własny zakres od–do (150–960 MHz): wpisz OD, ENTER, DO, ENTER
   H         trzymanie szczytów (czerwone kreski) wł./wył.
@@ -406,7 +421,7 @@ MIERNIK / LIS: duży odczyt w dBm, skala S (UKF: S9 = –93 dBm, 6 dB na stopie�
   Kolory odczytu, paska i historii (stałe progi):
     niebieski: –110 dBm i słabiej, zielony: –110 do –90, żółty: –90 do –70, czerwony: powyżej –70
   W / S (góra/dół)  strojenie;  G = krok strojenia 1 / 5 / 12,5 / 25 kHz
-  E / R     blokada niżej / wyżej: o ile dB ponad szum zaczyna grać dźwięk (szum mierzony
+  E / R     SQL niżej / wyżej: o ile dB ponad szum zaczyna grać dźwięk (szum mierzony
             automatycznie)
   T         dźwięk: BIP (pika tym szybciej, im silniejszy sygnał) / TON (wyższy = silniejszy,
             skokami co 3 dB) / wyłączony
@@ -449,11 +464,12 @@ MAPA LISA (w mierniku M): mapa jak w rozdz. 5, na niej kolorowe kratki siły syg
 SKANER (C): N zmienia listę
   PMR446 (16 kanałów) i dPMR446 (32 kanały): zatrzymuje się na aktywnym kanale i po 2 s ciszy
     skanuje dalej. Góra/dół = wybór kanału (włącza pauzę), SPACJA = pauza / dalej,
-    Z = pomiń kanał, E / R = blokada niżej / wyżej, w prawo / ENTER = miernik na kanale.
-  70 cm i Sondy: przemiatanie i lista sygnałów ponad blokadą (częstotliwość, dBm, ile temu);
-    góra/dół = wybór, E / R = blokada, w prawo / ENTER = miernik na wybranym,
+    Z = pomiń kanał, K / L = SQL niżej / wyżej (E też niżej), w prawo / ENTER = miernik na kanale,
+    R = Radio70 na wybranym / aktywnym kanale (odsłuch).
+  70 cm i Sondy: przemiatanie i lista sygnałów ponad SQL (częstotliwość, dBm, ile temu);
+    góra/dół = wybór, K / L = SQL, w prawo / ENTER = miernik na wybranym, R = Radio70 (70 cm),
     G = SONDA (dekoder RS41/M20/M10/DFM) na wybranym sygnale.
-  Skaner pokazuje tylko aktywność – nie odtwarza dźwięku (SX1262 nie demoduluje FM audio).
+  Skaner sam nie odtwarza dźwięku – R przełącza do Radio70 na wybraną transmisję.
 
 SONDA – dekoder radiosond: RS41, M20, M10/M10+, DFM-09/17 (nad Polską latają głównie RS41
   i M20). Wejście: w widmie znacznik na sygnale sondy i R (częstotliwość zaokrąglona do 10 kHz),
@@ -496,12 +512,13 @@ LISTA (od ostatnio słyszanego, do 150 urządzeń): model, id, kanał, wartości
   ENTER                   szczegóły (wszystkie pola z czujnika)
   P                       POGODA: kafelki temperatury i wilgotności, wiatr / opad / ciśnienie,
                           wykres; W / S = inny czujnik
-  N                       częstotliwość: 433,92 / 433,42 / 868,3 / 315 MHz
-  B                       pasmo odbiornika
-  E / R                   próg niżej / wyżej (dB ponad szum)
+  N                       częstotliwość: 433,92 / 433,42 / 868,3 / 315 MHz (dla każdej modulacji)
+  F                       modulacja na tej częstotliwości: OOK (dekodery rtl_433) /
+                          FSK Bresser 7w1 / FSK Ecowitt (Fine Offset)
+  B                       pasmo odbiornika (OOK)
+  E / R                   próg niżej / wyżej (dB ponad szum, OOK)
   C                       SKAN 433,05–434,79 MHz: 5 okien po 467 kHz, 433,92 przez większość
-                          czasu, suwak na dole pokazuje skan; C ponownie = bez skanu
-  F                       OOK 433 / FSK 868 (Bresser 7w1) / OOK + Bresser w tle
+                          czasu, suwak na dole pokazuje skan; C ponownie = bez skanu (tylko OOK)
   K                       kasuje WSZYSTKO (lista, wykresy) – pytanie: ENTER = tak
   I                       INFO;   Q = wyjście do trackera
   Dotyk: przeciąganie = kulka, dwuklik = ENTER (rozdz. 2).
@@ -638,11 +655,12 @@ GPS nie jest usypiany przez program (chyba że w panelu WWW, dział Beacony, wł
 ## 13. OGRANICZENIA I UWAGI
 
 ```text
- - Jedno radio LoRa: w POCSAG, GŁOS (ekran otwarty), WIDMO i DEKODERZE ISM tracker nie odbiera
-   i nie nadaje APRS. MAPA i analizatory WiFi / BT radia LoRa nie zajmują.
+ - Jedno radio LoRa: w POCSAG, GŁOS (ekran otwarty), WIDMO, DEKODERZE ISM, Radio70, SSTV
+   i WYŚCIGACH tracker nie odbiera i nie nadaje APRS. MAPA i analizatory WiFi / BT radia LoRa
+   nie zajmują.
  - Radio SX1262 nie ma demodulatora OOK – DEKODER ISM składa impulsy z siły sygnału, więc
-   łapie mniej niż odbiornik SDR z rtl_433 (najlepiej czujniki na 433,92 MHz). Czujników FSK
-   (np. Ecowitt) nie odbiera, poza Bresserem 7w1 w trybie F. Antena T-Decka jest pod pasmo
+   łapie mniej niż odbiornik SDR z rtl_433 (najlepiej czujniki na 433,92 MHz). Z czujników FSK
+   odbiera Bressera 7w1 i Ecowitt / Fine Offset (F). Antena T-Decka jest pod pasmo
    433 MHz: na 400–406 i 446 MHz trochę słabiej, na 868 MHz bardzo słabo.
  - Program jest na T-Deck Plus (433 MHz, 16 MB flash, 8 MB PSRAM). Inne wersje T-Decka nie były
    sprawdzane.
@@ -656,4 +674,43 @@ GPS nie jest usypiany przez program (chyba że w panelu WWW, dział Beacony, wł
  - Licencja: na bazie LoRa APRS Tracker CA2RXU (GPL-3.0), Codec2 (LGPL-2.1), dekoderów
    radiosond projektu radiosonde_auto_rx (GPL-3.0) i dekoderów rtl_433 (rtl_433_ESP, GPL) – zmiany na tych samych zasadach, kod
    źródłowy do udostępnienia na prośbę. Mapa: (c) OpenStreetMap contributors, ODbL.
+```
+
+## 14. WYŚCIGI (6.Dodatki -> Wyscigi albo J)
+
+```text
+Auta z góry na prawdziwych ulicach z mapy T-Decka. Plansza 2 x 2 km rysuje się z mapy
+  (pół sekundy) wokół Twojej pozycji GPS; bez GPS w najbliższym mieście (M w menu gry =
+  inne miasto). Gdy w miejscu prawie nie ma dróg, gra daje owalny tor zastępczy.
+  Szare = asfalt (najszybciej), brązowe = drogi polne (wolniej), zielone = trawa (wolno),
+  niebieskie = woda. 6 punktów kontrolnych na drogach, szachownica = start i meta.
+
+MENU GRY
+  T         trening z dwoma rywalami komputera (jadą drogami)
+  Z         załóż wyścig przez radio – poczekalnia, SPACJA = start
+  D         dołącz do wyścigu: lista wyścigów w zasięgu, ENTER = dołącz
+  K / L     liczba okrążeń mniej / więcej (1–9)
+  M         inne miasto (trasa)
+  V         dźwięk: wyłączony / 1 / 2 / 3
+  Q         wyjście (tracker LoRa APRS wraca sam)
+
+STEROWANIE W WYŚCIGU (kulka w wyścigu nic nie robi)
+  A / D     skręt w lewo / w prawo – każde naciśnięcie skręca ok. 0,15 s (klawiatura T-Decka
+            nie zgłasza puszczenia klawisza), kilka naciśnięć = płynny skręt
+  I / K     gaz: więcej / mniej (5 stopni, auto trzyma wybrany; 0 = hamowanie do zatrzymania)
+  SPACJA    ręczny: mocne hamowanie i poślizg
+  R         auto na ostatni zaliczony punkt kontrolny (gdy utknie)
+  Q         wyjście do menu gry
+  Pasek u góry: okrążenie, następny punkt, czas, miejsce, stopień gazu. Żółta strzałka przy
+  krawędzi ekranu pokazuje następny punkt, gdy jest poza ekranem.
+
+WYŚCIG PRZEZ RADIO (2–4 T-Decki z tym programem)
+  Jeden gracz zakłada (Z), pozostali dołączają (D). Plansza i punkty idą przez radio, więc
+  u wszystkich jest ta sama trasa. Odliczanie startuje u wszystkich naraz, na mecie każdy
+  widzi te same wyniki; SPACJA u zakładającego = następny wyścig na tej samej trasie.
+  Łącze: GFSK 50 kbit/s, 434,300 MHz, 10 mW (pasmo ISM, licencja niepotrzebna). Zakładający
+  10 razy na sekundę nadaje stan wszystkich aut i wywołuje jednego gracza, ten od razu
+  odpowiada swoim – nikt nie nadaje naraz. Czas nadawania pilnowany poniżej 10 %.
+  Auta się zderzają i odbijają (każdy T-Deck odbija swoje auto od auta rywala).
+  Zasięg: od pokoju do kilkuset metrów. W czasie gry tracker LoRa APRS stoi.
 ```

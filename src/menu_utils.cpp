@@ -1054,8 +1054,13 @@ namespace MENU_Utils {
             #if defined(HAS_SSTV) && defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
             case 74:    // 18.11 (uzytkownik): SSTV
             #endif
+            #if defined(HAS_GAME) && defined(HAS_SSTV) && defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+            case 75:    // 20.11 (uzytkownik): Wyscigi
+            #endif
             {
-                #if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
+                #if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME)
+                    const int n = 16;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
                     const int n = 15;
                 #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70)
                     const int n = 14;
@@ -1084,6 +1089,7 @@ namespace MENU_Utils {
                         case 12: return "Widmo";
                         case 13: return "Radio70 (FM 70 cm)";
                         case 14: return "SSTV (obrazy)";
+                        case 15: return "Wyscigi (radio)";
                         default: return "Informacje GPS";
                     }
                 };

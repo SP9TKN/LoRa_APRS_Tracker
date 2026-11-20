@@ -739,6 +739,7 @@ String fillMessageLine(const String& line, const int& length) {
     void displayPushRegion(int x, int y, int w, int h) {
         sprite.pushSprite(x, y, x, y, w, h);
     }
+
 #endif
 
 // tryb POCSAG: wygaszanie ekranu przy ECO po tym samym czasie co tracker (checkDisplayEcoMode)

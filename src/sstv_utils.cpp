@@ -82,7 +82,7 @@ namespace SSTV_Utils {
 
     bool            active   = false;
     bool            startReq = false;
-    enum Scr : uint8_t { SCR_MAIN, SCR_FREQ, SCR_INFO, SCR_GAL };
+    enum Scr : uint8_t { SCR_MAIN, SCR_FREQ, SCR_INFO, SCR_GAL, SCR_MEM };     // 20.11: SCR_MEM = pamieci Radio70
     Scr             screen   = SCR_MAIN;
     bool            fullView = false;
     String          freqBuf;
@@ -395,6 +395,34 @@ namespace SSTV_Utils {
         txt(10, 80, "MHz: " + freqBuf + "_", 0xFFFF, 1);
         txt(10, 110, "430-447 MHz, np. 433.400 (SSTV FM)", C_DIM, 0);
         txt(10, 122, "cyfry z sym, kropka; ENTER = ustaw, Q = anuluj", C_DIM, 0);
+        txt(10, 140, "M = pamieci (PMR 1-16, M1-M20 jak w Radio70)", 0xFFE0, 0);
+    }
+
+    int memSel = 0;                                 // 20.11: wybor na liscie pamieci Radio70
+
+    void drawMem() {                                // 20.11: pamieci Radio70 (te same co w Radio70 > M)
+        TFTCANVAS_Utils::clear();
+        g().fillRect(0, 0, 320, TOP_H, C_TOP);
+        txt(4, 14, "SSTV: PAMIECI RADIO70", 0xFFFF, 1);
+        const int N = RADIO70_Utils::memCount(), ROWS = 10, RH = 19;
+        if (memSel < 0 || memSel >= N) memSel = 0;
+        int top = memSel - ROWS / 2;
+        if (top > N - ROWS) top = N - ROWS;
+        if (top < 0) top = 0;
+        for (int i = 0; i < ROWS && top + i < N; i++) {
+            const int k = top + i, y = TOP_H + 2 + i * RH;
+            uint32_t hz = 0;
+            uint8_t w = 1;
+            String nm;
+            const bool has = RADIO70_Utils::memEntry(k, hz, w, nm);
+            if (k == memSel) g().fillRect(0, y, 320, RH - 1, 0x0410);
+            txt(6, y + 14, nm, 0xFFE0, 1);
+            txt(92, y + 14, has ? mhz(hz) : String("---"), has ? 0xFFFF : C_DIM, 1);
+            if (has && (hz < F_MIN || hz > F_MAX)) txt(236, y + 14, "poza", C_DIM, 1);
+        }
+        g().fillRect(0, HELP_Y, 320, 240 - HELP_Y, C_HELP);
+        txt(2, HELP_Y + 2, msgOr("W/S wybor  ENTER ustaw czestotliwosc"), 0xFFFF, 0);
+        txt(2, HELP_Y + 13, "Q powrot do wpisywania MHz", 0xFFFF, 0);
     }
 
     // nadawanie: duze odliczanie (prawa kolumna), licznik linii i JEDEN czerwony pasek = biezaca linia na podgladzie
@@ -450,6 +478,7 @@ namespace SSTV_Utils {
     void redrawAll() {                              // pelny obraz (przy odbiorze z radia: luka ~40 ms w fonii)
         switch (screen) {
             case SCR_FREQ: drawFreq(); break;
+            case SCR_MEM:  drawMem(); break;
             case SCR_INFO: INFO_Screen::show(INFO_Screen::INFO_SSTV, false); break;   // wysylka nizej (semafor szyny)
             case SCR_GAL:  drawGal(); break;
             default:       if (txOn) drawTx(); else drawMain(); break;
@@ -1554,10 +1583,11 @@ namespace SSTV_Utils {
         }
     }
 
+    bool sideDirty = false, helpDirty = false;      // 20.11: kolumna ustawien / dolny pasek do narysowania w loop()
+
     void retune() {
         RADIO70_Utils::extTune(freqHz, wIdx);
-        drawSide();
-        sendRows(TOP_H, HELP_Y);
+        sideDirty = true;
     }
 
     void keyFreq(char c) {
@@ -1578,10 +1608,48 @@ namespace SSTV_Utils {
             redrawAll();
             return;
         }
+        if (c == 'm' || c == 'M') {                 // 20.11: pamieci Radio70
+            screen = SCR_MEM;
+            redrawAll();
+            return;
+        }
         if (c == 8) {
             freqBuf.remove(freqBuf.length() - 1);
         } else if (((c >= '0' && c <= '9') || c == '.' || c == ',') && freqBuf.length() < 10) {
             freqBuf += (c == ',') ? '.' : c;
+        }
+        redrawAll();
+    }
+
+    void keyMem(char c) {                           // 20.11: lista pamieci Radio70
+        const int N = RADIO70_Utils::memCount();
+        switch (c) {
+            case 'w': case 'W': case (char)181: memSel = (memSel + N - 1) % N; break;
+            case 's': case 'S': case (char)182: memSel = (memSel + 1) % N; break;
+            case 13: case 'd': case 'D': case (char)183: {
+                uint32_t hz = 0;
+                uint8_t w = 1;
+                String nm;
+                if (!RADIO70_Utils::memEntry(memSel, hz, w, nm)) {
+                    note(nm + ": pusta pozycja");
+                    break;
+                }
+                if (hz < F_MIN || hz > F_MAX) {
+                    note(nm + ": poza 430-447 MHz");
+                    break;
+                }
+                freqHz = hz;
+                wIdx   = (w == 2 || w == 4 || w == 5) ? 2 : 1;      // SSTV: 12,5 albo 25 kHz (15/20 -> 25, 6,25/9 -> 12,5)
+                RADIO70_Utils::extTune(freqHz, wIdx);
+                note(nm + " " + mhz(freqHz) + " MHz");
+                screen = SCR_MAIN;
+                break;
+            }
+            case 'q': case 'Q': case 27: case 8: case 'a': case 'A': case (char)180:
+                screen = SCR_FREQ;
+                break;
+            default:
+                return;
         }
         redrawAll();
     }
@@ -1605,6 +1673,10 @@ namespace SSTV_Utils {
             keyFreq(key);
             return;
         }
+        if (screen == SCR_MEM) {
+            keyMem(key);
+            return;
+        }
         if (screen == SCR_GAL) {
             keyGal(key);
             return;
@@ -1621,8 +1693,7 @@ namespace SSTV_Utils {
                     if (imgSel == 0 || (imgSel == 1 && myOk) || (imgSel == 2 && (rxSelOk || rxHas))) break;
                 }
                 note(imgSel == 0 ? "nadam: plansze" : (imgSel == 1 ? "nadam: moj obraz" : "nadam: odebrany z nakladka"));
-                drawHelp();
-                sendRows(HELP_Y, 240);
+                helpDirty = true;
                 break;
             case 'z': case 'Z':
                 RADIO70_Utils::extEnd();
@@ -1652,15 +1723,15 @@ namespace SSTV_Utils {
             case 'o': case 'O': if (pwrDbm > -9) pwrDbm--; RADIO70_Utils::extSetPwr(pwrDbm); break;
             case 'p': case 'P': if (pwrDbm < 22) pwrDbm++; RADIO70_Utils::extSetPwr(pwrDbm); break;
             case 'h': case 'H': if (vol > 0) vol--; RADIO70_Utils::extSetVol(vol); break;
-            case 'k': case 'K':                     // 18.11: blokada szumow nizej (-130 = otwarta) / wyzej
+            case 'k': case 'K':                     // 18.11: SQL nizej (-130 = otwarta) / wyzej
                 if (sqDbm > -130) sqDbm--;
                 RADIO70_Utils::extSetSql(sqDbm);
-                drawTop();
-                break;
+                topMs = 0;                          // 20.11: kreska SQL na pasku przy najblizszym odswiezeniu (bez rysowania
+                break;                              // w trakcie wysylki)
             case 'l': case 'L':
                 if (sqDbm < -40) sqDbm++;
                 RADIO70_Utils::extSetSql(sqDbm);
-                drawTop();
+                topMs = 0;
                 break;
             case 'j': case 'J': if (vol < 10) vol++; RADIO70_Utils::extSetVol(vol); break;
             case 'v': case 'V': case (char)183:
@@ -1683,8 +1754,7 @@ namespace SSTV_Utils {
             case (char)180: exit(); return;
             default: return;
         }
-        drawSide();                                 // ustawienie z prawej kolumny
-        sendRows(TOP_H, HELP_Y);
+        sideDirty = true;                           // ustawienie z prawej kolumny (20.11: rysuje loop() przy wolnej wysylce)
     }
 
     // ------------------------------------------------------------------ wejscie / wyjscie / petla
@@ -1881,8 +1951,23 @@ namespace SSTV_Utils {
         }
         if (msg.length() && millis() - msgMs > 4000 && screen == SCR_MAIN) {
             msg = "";
-            drawHelp();
-            sendRows(HELP_Y, 240);
+            helpDirty = true;
+        }
+        // 20.11: kolumna ustawien i dolny pasek po klawiszu - rysowanie dopiero, gdy zadanie radia nic nie wysyla z bufora
+        // (inaczej wiersze w polowie narysowane), wysylka od razu przez szyne (droga pelnego obrazu)
+        if ((sideDirty || helpDirty) && screen == SCR_MAIN && !fullView && RADIO70_Utils::extRowsIdle()) {
+            if (sideDirty) {
+                sideDirty = false;
+                drawSide();
+                RADIO70_Utils::extPushRect(AREA_W + 2, 320, TOP_H, HELP_Y);
+            }
+            if (helpDirty) {
+                helpDirty = false;
+                drawHelp();
+                RADIO70_Utils::extPushRect(0, 320, HELP_Y, 240);
+            }
+        } else if (screen != SCR_MAIN || fullView) {
+            sideDirty = helpDirty = false;          // inny ekran / caly obraz: i tak pelne przerysowanie przy powrocie
         }
         if (screen == SCR_MAIN && millis() - topMs > 400 && RADIO70_Utils::extRowsIdle()) {
             topMs = millis();

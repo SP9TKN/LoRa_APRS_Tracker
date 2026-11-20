@@ -20,6 +20,9 @@
 #include "board_pinout.h"
 #include "button_utils.h"
 #include "touch_utils.h"
+#ifdef HAS_GAME
+    #include "game_utils.h"     // 20.11: Wyscigi
+#endif
 #include "keyboard_utils.h"     // 15.11: blokada klawiatury (dotyk tez)
 #include "display.h"            // touchCalibScreen (kalibracja dotyku), wiersze menu
 #ifdef HAS_GPSINFO
@@ -145,6 +148,9 @@ extern bool flashlight;
         }
 
         bool otherScreen() {
+            #ifdef HAS_GAME
+                if (GAME_Utils::isActive()) return true;
+            #endif
             #ifdef HAS_RADIO70
                 if (RADIO70_Utils::isActive()) return true;
             #endif

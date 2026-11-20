@@ -27,6 +27,9 @@
 #include "utils.h"                  // 15.11: czas UTC / PL (Konfiguracja > Czas)
 #include "notification_utils.h"
 #include "sonde_core.h"
+#ifdef HAS_RADIO70
+    #include "radio70_utils.h"      // 20.11: skaner -> Radio70 na wybranej transmisji (R)
+#endif
 #ifdef DEV_DIAG
 uint16_t* displayFrameBuffer(int& w, int& h);      // display.cpp: bufor sprite (detektor duchow suwaka ISM)
 #endif
@@ -759,7 +762,7 @@ namespace SPECTRUM_Utils {
                 C_DIM, 0);
         #endif
         txt(180, 72, "szczyt " + dbm(mPeak), C_DIM, 0);
-        txt(180, 84, "blokada " + String(mSql) + " (szum+" + String(mMargin) + ")", C_DIM, 0);
+        txt(180, 84, "SQL " + String(mSql) + " (szum+" + String(mMargin) + ")", C_DIM, 0);
         txt(180, 96, String(!toneOn ? "dzwiek wyl" : (toneMode == 0 ? "dzwiek BIP" : "dzwiek TON")) +
                      (toneOn && mToneGate ? " *" : ""), toneOn ? C_ACT : C_DIM, 0);
         const int x0 = 10, x1 = 310, by = 108, bh = 24;
@@ -789,10 +792,10 @@ namespace SPECTRUM_Utils {
         txt(10, 207, "15 s", C_DIM, 0);
         txt(44, 207, toneMode == 0 ? "BIP: szybciej = silniejszy sygnal" : "TON: wyzej = silniejszy sygnal", C_DIM, 0);
         #ifdef HAS_MAP
-            drawBottom2("^/v strojenie E/R blok. J/K ATT T dzwiek L/Y lis",
+            drawBottom2("^/v strojenie E/R SQL J/K ATT T dzwiek L/Y lis",
                         "G krok B pasmo F czest ENT szczyt Z 0dB M mapa Q wroc");
         #else
-            drawBottom2("^/v strojenie E/R blok. J/K ATT T dzwiek L/Y lis",
+            drawBottom2("^/v strojenie E/R SQL J/K ATT T dzwiek L/Y lis",
                         "G krok B pasmo F czest ENTER szczyt Z 0dB Q wroc");
         #endif
     }
@@ -845,7 +848,7 @@ namespace SPECTRUM_Utils {
             if (list == L_70) spSetRange(430000000UL, 440000000UL, "70 cm");
             else spSetRange(400000000UL, 406500000UL, "Sondy");
         }
-        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "WIDMO", "skaner %s, blokada %d dBm", LIST_NAMES[list], (int)scSql);
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "WIDMO", "skaner %s, SQL %d dBm", LIST_NAMES[list], (int)scSql);
     }
 
     void chStep() {
@@ -915,9 +918,9 @@ namespace SPECTRUM_Utils {
         if (chLock >= 0) st = "AKTYWNY kanal " + String(chLock + 1) + "  " + fmtMHz(chFreq(chLock), 5) + " MHz";
         else if (scPause) st = "PAUZA - kanal " + String(chSel + 1);
         else st = "skanuje...";
-        txt(2, 205, st + "   blokada " + String(scSql) + " dBm", chLock >= 0 ? C_ACT : C_DIM, 0);
-        drawBottom2("^/v kanal SPACJA pauza E/R blokada Z pomin B pasmo",
-                    ">/ENTER miernik  N lista  Q wroc");
+        txt(2, 205, st + "   SQL " + String(scSql) + " dBm", chLock >= 0 ? C_ACT : C_DIM, 0);
+        drawBottom2("^/v kanal SPACJA pauza K/L SQL Z pomin B pasmo",
+                    ">/ENTER miernik  R Radio70  N lista  Q wroc");
     }
 
     uint32_t detFreqSel();
@@ -934,7 +937,7 @@ namespace SPECTRUM_Utils {
         txt(0, 114, fmtMHz(spF0, 3), C_DIM, 0);
         String hi = fmtMHz(spHi(), 3);
         txt(320 - hi.length() * 6, 114, hi, C_DIM, 0);
-        txt(90, 114, "blokada " + String(scSql) + " dBm", C_MARK, 0);
+        txt(90, 114, "SQL " + String(scSql) + " dBm", C_MARK, 0);
         int order[12];                               // najswiezsze na gorze
         for (int k = 0; k < detN; k++) order[k] = k;
         for (int a = 0; a < detN; a++)
@@ -945,7 +948,7 @@ namespace SPECTRUM_Utils {
                     order[b] = t;
                 }
         if (detSel >= detN) detSel = detN ? detN - 1 : 0;
-        if (!detN) txt(4, 132, "brak sygnalow ponad blokade", C_DIM, 0);
+        if (!detN) txt(4, 132, "brak sygnalow ponad SQL", C_DIM, 0);
         for (int r = 0; r < detN && r < 7; r++) {
             const Det& d = det[order[r]];
             int y = 126 + r * 11;
@@ -954,8 +957,8 @@ namespace SPECTRUM_Utils {
             txt(4, y, fmtMHz(d.hz, 4) + " MHz  " + dbm(d.lvl2 / 2.0f) + " dBm  " + ago(d.seen) + " temu",
                 live ? 0xF800 : C_TEXT, 0);
         }
-        drawBottom2("^/v wybor E/R blokada B pasmo >/ENTER miernik N lista",
-                    "G sonda (RS41/M20/M10/DFM) na sygnale  Q wroc");
+        drawBottom2("^/v wybor K/L SQL B pasmo >/ENTER miernik N lista",
+                    "G sonda (RS41/M20/M10/DFM)  R Radio70  Q wroc");
     }
 
     uint32_t detFreqSel() {
@@ -1538,7 +1541,18 @@ namespace SPECTRUM_Utils {
     bool        rtlVerbose = false;             // test #OOK: paczki na USB
 
     bool rtlInit() {
-        if (!rtlReady) rtlReady = rtlSetup();
+        if (!rtlReady) {
+            // 20.11 (test po paczce: po ISM GLOS "brak pamieci na zadanie audio (wolne 34548 B, blok 15348 B)" - nie nagrywal
+            // ani nie odtwarzal): rejestracja 223 dekoderow rtl_433 brala ~75 KB RAM wewnetrznej na stale (malloc ponizej
+            // progu 100 KB). Na czas rtlSetup prog PSRAM 32 B - struktury dekoderow w PSRAM (stos zadania i tak wewnatrz).
+            #if defined(BOARD_HAS_PSRAM) && defined(TTGO_T_DECK_PLUS)
+                heap_caps_malloc_extmem_enable(32);
+            #endif
+            rtlReady = rtlSetup();
+            #if defined(BOARD_HAS_PSRAM) && defined(TTGO_T_DECK_PLUS)
+                heap_caps_malloc_extmem_enable(100 * 1024);
+            #endif
+        }
         return rtlReady;
     }
 
@@ -1586,10 +1600,11 @@ namespace SPECTRUM_Utils {
     bool            ismFsk      = false;            // radio teraz w pakietowym FSK 868 (tryb 1 albo okno trybu 2)
     const uint32_t  ISM_FSK_HZ  = 868300000UL;
     uint32_t        ismFskArmMs = 0, ismFskSyncMs = 0, ismFskSync = 0, ismFskBad = 0;
-    // F przelacza: 0 = OOK 433, 1 = FSK 868 ciagle, 2 = OOK 433 + Bresser w tle (t64: stacja co 12-13 s; okno 2,5 s
-    // wokol spodziewanej ramki co ~60 s, okres dostrajany z kolejnych odbiorow; po 3 chybieniach okno szukajace)
+    // 20.11 (uzytkownik: "na kazdej czestotliwosci mozna zmieniac modulacje pod f ... nie rob zadnych mixow ... pod n
+    // czestotliwosc pod f modulacja"): F = modulacja na czestotliwosci wybranej N: 0 = OOK (dekodery rtl_433),
+    // 1 = FSK Bresser 7in1, 2 = FSK Ecowitt / Fine Offset. Tryb mieszany "OOK 433 + Bresser 868 w tle" USUNIETY.
     uint8_t         ismFskMode  = 0;
-    bool ismFskOnly() { return ismFskMode == 1 || ismFskMode == 3; }   // 17.11: FSK 868 ciagle (Bresser albo Ecowitt)
+    bool ismFskOnly() { return ismFskMode != 0; }
     bool            ismBgWin    = false;
     uint32_t        ismBgWinEnd = 0, ismBgNext = 0, ismBgLast = 0, ismBgPeriod = 12500;
     uint8_t         ismBgMiss   = 3;
@@ -3550,11 +3565,7 @@ namespace SPECTRUM_Utils {
         ismStart();                             // nasluch w tle (rdzen 0)
         ismFsk   = false;
         ismBgWin = false;
-        if (ismFskMode == 1 || ismFskMode == 3) ismRadioFsk();     // 15.11: zapamietany tryb F (17.11: + Ecowitt)
-        if (ismFskMode == 2) {
-            ismBgNext = millis() + 3000;
-            ismBgMiss = 3;
-        }
+        if (ismFskMode) ismRadioFsk();          // 15.11: zapamietany tryb F (20.11: FSK na czestotliwosci N)
         statusMsg   = "";
         TFTCANVAS_Utils::invalidate();
         uiDirty = true;
@@ -3613,7 +3624,7 @@ namespace SPECTRUM_Utils {
         return true;
     }
 
-    bool ismEco() { return ismFskMode == 3; }               // 17.11: tryb F nr 3 = Ecowitt / Fine Offset
+    bool ismEco() { return ismFskMode == 2; }               // 17.11: Ecowitt / Fine Offset (20.11: F nr 2)
     uint8_t ismFskLen() { return ismEco() ? 48 : 27; }      // Ecowitt: najdluzsza ramka WS90 ~ 32 B + zapas
 
     void ismFskArm() {                                      // pakietowy odbior FSK (jak snArm w SONDZIE)
@@ -3629,8 +3640,8 @@ namespace SPECTRUM_Utils {
                                  RADIOLIB_SX126X_GFSK_ADDRESS_FILT_OFF, RADIOLIB_SX126X_GFSK_WHITENING_OFF,
                                  RADIOLIB_SX126X_GFSK_PACKET_FIXED, ismFskLen());
         radio.clearIrqStatus(RADIOLIB_SX126X_IRQ_ALL);
-        tunedHz = ISM_FSK_HZ;
-        radio.setRfFrequency(frfOf(ISM_FSK_HZ));
+        tunedHz = ismHz;                                    // 20.11: czestotliwosc z N (bylo zawsze 868,3)
+        radio.setRfFrequency(frfOf(ismHz));
         radio.setRx(RADIOLIB_SX126X_RX_TIMEOUT_INF);
         ismFskArmMs  = millis();
         ismFskSyncMs = 0;
@@ -3649,12 +3660,12 @@ namespace SPECTRUM_Utils {
                 const int16_t rp = (int16_t)radio.getRSSI(true);
                 ismFskArm();                                // od razu na nastepna ramke, potem dekodowanie
                 ismSignals++;
-                const bool ok = ismEco() ? rtlFskDecode(raw, len, rp, ISM_FSK_HZ) > 0 : ismBresser7(raw, rp);
+                const bool ok = ismEco() ? rtlFskDecode(raw, len, rp, ismHz) > 0 : ismBresser7(raw, rp);
                 if (!ok) {
                     ismFskBad++;
                     ismUnknownN++;
-                    snprintf(ismUnk, sizeof(ismUnk), "FSK 868%s: bez sumy %02X %02X %02X %02X %02X %02X, %d dBm",
-                             ismEco() ? " Ecowitt" : "", raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], (int)rp);
+                    snprintf(ismUnk, sizeof(ismUnk), "FSK %.2f%s: bez sumy %02X %02X %02X %02X %02X %02X, %d dBm",
+                             ismHz / 1e6, ismEco() ? " Ecowitt" : "", raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], (int)rp);
                     ismUnkMs = now;
                 }
                 uiDirty = true;
@@ -3670,10 +3681,10 @@ namespace SPECTRUM_Utils {
         if (!rxing && now - ismFskArmMs > 4000) ismFskArm();            // jak SONDA: po pakiecie uklad czasem gluchnie
     }
 
-    void ismRadioFsk() {                                    // nasluch OOK stop, radio w pakietowym FSK 868
+    void ismRadioFsk() {                                    // nasluch OOK stop, radio w pakietowym FSK (czestotliwosc N)
         if (ismFsk) return;
         ismStop();
-        calibrate(ISM_FSK_HZ - 2000000UL, ISM_FSK_HZ + 2000000UL);
+        calibrate(ismHz - 2000000UL, ismHz + 2000000UL);
         ismFsk = true;
         ismFskArm();
     }
@@ -3686,70 +3697,24 @@ namespace SPECTRUM_Utils {
         ismStart();
     }
 
-    void ismSetMode(uint8_t md) {
+    const char* ismModName() {
+        return ismFskMode == 0 ? "OOK" : (ismFskMode == 1 ? "FSK Bresser" : "FSK Ecowitt");
+    }
+
+    void ismSetMode(uint8_t md) {                   // 20.11: modulacja na biezacej czestotliwosci (N jej nie zmienia)
         ismBgWin = false;
-        ismFskMode = md;                            // 17.11: przed ismRadioFsk (parametry radia wg trybu 1 / 3)
-        if (md == 1 || md == 3) {
-            ismFsk = false;                         // z trybu 1 do 3 (i odwrotnie): radio od nowa z innymi parametrami
+        ismFskMode = md % 3;                        // przed ismRadioFsk (parametry radia wg Bresser / Ecowitt)
+        if (ismFskMode) {
+            ismScan = false;                        // SKAN pasma 433 jest tylko dla OOK
+            ismFsk = false;                         // Bresser <-> Ecowitt: radio od nowa z innymi parametrami
             ismRadioFsk();
             ismSlideSet(false);
         } else {
             ismRadioOok();
         }
-        if (md == 2) {
-            ismBgNext = millis() + 2000;                    // od razu okno szukajace (okres + 1,5 s)
-            ismBgMiss = 3;
-        }
-        statusMsg = md == 0 ? "OOK 433 (bez 868)" : (md == 1 ? "FSK 868,3 ciagle: Bresser 7in1" :
-                    (md == 2 ? "OOK 433 + Bresser 868 w tle (okno ~2,5 s co ~60 s)" :
-                               "FSK 868,3 ciagle: Ecowitt / Fine Offset (17,24 kbit/s)"));
+        statusMsg = String(ismFskMode == 0 ? "OOK (rtl_433)" : (ismFskMode == 1 ? "FSK Bresser 7in1" :
+                    "FSK Ecowitt / Fine Offset")) + " na " + fmtMHz(ismHz, 3) + " MHz";
         uiDirty = true;
-    }
-
-    void ismBgStep() {                                      // tryb 2: okna 868 wokol spodziewanej ramki Bressera
-        const uint32_t now = millis();
-        if (!ismBgWin) {
-            if ((int32_t)(now - ismBgNext) < 0) return;
-            const bool search = ismBgMiss >= 3 || !ismBgLast;
-            ismRadioFsk();
-            ismBgWin    = true;
-            ismBgN++;
-            ismBgWinEnd = millis() + (search ? ismBgPeriod + 1500 : 2500);
-            return;
-        }
-        if (ismSlideOn && ismSlideDue(2)) {                 // suwak SKAN dalej (nasluch OOK stoi na czas okna)
-            ismSlideX = ismSlideMarkX();
-            TFTCANVAS_Utils::pushRegion(74, 229, 60, 8);
-            xSemaphoreGive(ismSlideLock);
-        }
-        const uint32_t n0 = ismBresserN;
-        ismFskStep();
-        if (ismBresserN != n0) {                            // ramka: okres z odstepu od poprzedniej, nastepne okno ~60 s
-            if (ismBgLast) {
-                const uint32_t iv = now - ismBgLast;
-                const uint32_t k  = (iv + ismBgPeriod / 2) / ismBgPeriod;
-                if (k >= 1 && k <= 30) {
-                    const uint32_t p = iv / k;
-                    if (p > 8000 && p < 20000) ismBgPeriod = (ismBgPeriod * 3 + p) / 4;
-                }
-            }
-            ismBgLast = now;
-            ismBgMiss = 0;
-            ismBgOk++;
-            ismBgWin = false;
-            ismRadioOok();
-            const uint32_t k = (60000 + ismBgPeriod / 2) / ismBgPeriod;
-            ismBgNext = now + k * ismBgPeriod - 1000;       // okno od 1 s przed spodziewana ramka
-            uiDirty = true;
-            return;
-        }
-        if ((int32_t)(now - ismBgWinEnd) >= 0) {            // bez ramki: nastepna (okres pozniej), po 3 razach szukanie
-            ismBgWin = false;
-            ismRadioOok();
-            ismBgMiss++;
-            ismBgNext = (ismBgMiss >= 3 || !ismBgLast) ? now + 30000 : now + ismBgPeriod - 2500;
-            uiDirty = true;
-        }
     }
 
     void ismLeave() {
@@ -4005,15 +3970,14 @@ namespace SPECTRUM_Utils {
         if (ismScan && !ismFskOnly()) drawIsmSlider();
         ismSlideLockGive();
         const uint32_t now = millis();
-        drawTop(ismFskOnly() ? String("DEKODER ISM FSK 868,30") :
+        drawTop(ismFskOnly() ? (ismEco() ? "ISM ECOWITT " : "ISM BRESSER ") + fmtMHz(ismHz, 3) :
                 (ismScan ? String("DEKODER ISM SKAN 433") : "DEKODER ISM " + fmtMHz(ismHz, 3)), true, true);
         String s1 = ismFskOnly() ? String(ismEco() ? "Ecowitt 17,24 kbit/s  synchr. " : "Bresser 7in1 8,2 kbit/s  synchr. ") +
                     String(ismFskSync) + "  bez sumy " +
                     String(ismFskBad) :
                     (ismFloor > 0 ? "szum " + dbm(-ismFloor / 2.0f) + " dBm" : String("mierze szum")) + "  prog +" +
                     String(ismTrigDb) + " dB  " +
-                    (ismScan ? String(ismFskMode == 2 ? "SKAN 5x467+868" : "SKAN 5x467 kHz") :
-                     "pasmo " + String((int)lroundf(ISM_BW[ismBwIdx])) + (ismFskMode == 2 ? "+868" : " kHz"));
+                    (ismScan ? String("SKAN 5x467 kHz") : "pasmo " + String((int)lroundf(ISM_BW[ismBwIdx])) + " kHz");
         txt(3, 25, s1, C_DIM, 0);
         txt(3, 35, "sygn. " + String(ismSignals) + "  rozpozn. " + String(ismDecodedN) + "  nieznane " + String(ismUnknownN) +
                    "  zakl. " + String(ismNoiseN), C_DIM, 0);      // 15.11: zaklocenia osobno (nie ida do dekoderow)
@@ -4077,7 +4041,11 @@ namespace SPECTRUM_Utils {
                 txt(318 - 6 * pos.length(), 25, pos, C_TEXT, 0);
             }
         }
-        if (!ismCount) {
+        if (!ismCount && ismFskOnly()) {           // 20.11: tekst wg modulacji F
+            txt(14, 80, String("Czekam na ramki FSK ") + (ismEco() ? "Ecowitt / Fine Offset" : "Bresser 7in1"), C_DIM, 0);
+            txt(14, 94, "na " + fmtMHz(ismHz, 3) + " MHz (stacje pogody, czujniki).", C_DIM, 0);
+            txt(14, 108, "N = inna czestotliwosc, F = inna modulacja.", C_DIM, 0);
+        } else if (!ismCount) {
             txt(14, 80, "Czekam na nadawanie czujnikow i pilotow OOK", C_DIM, 0);
             txt(14, 94, "(termometry, stacje pogody, dzwonki, piloty)", C_DIM, 0);
             txt(14, 108, "- dekodery rtl_433, 223 protokoly.", C_DIM, 0);
@@ -4085,11 +4053,11 @@ namespace SPECTRUM_Utils {
         if (ismUnk[0] && now - ismUnkMs < 60000) txt(3, 196, ("? " + String(ismUnk)).substring(0, 53), C_PEAK, 0);
         // 15.11: w SKAN za "C SKAN wyl." suwak (x 74..134), reszta od x 140
         ismSlideLockTake();                         // dolny pasek zamazuje suwak - pasek i suwak naraz
-        drawBottom2(ismFskOnly() ? String(ismEco() ? "W/S wybor ENT szczegoly P pogoda F OOK 433" :
-                                                    "W/S wybor ENT szczegoly P pogoda F OOK+868 w tle") :
-                             String("W/S wybor ENT szczegoly N czest. B pasmo E/R prog"),
-                    ismFskOnly() ? (ismEco() ? "F Ecowitt wyl.  K czysc  Q wstecz  I info" : "F FSK wyl.  K czysc  Q wstecz  I info") :
-                    (ismScan ? "C SKAN wyl.            K czysc  Q wstecz  I info" : "C SKAN pasma  K czysc  Q wstecz  I info"));
+        // 20.11: F w podpowiedzi (uzytkownik: "w szybkich opisach na dole dodaj f"); N czestotliwosc, F modulacja
+        drawBottom2(ismFskOnly() ? String("W/S wybor ENT szczeg. P pogoda N czest. F modul.") :
+                                   String("W/S wybor ENT szczeg. N czest. F modul. B pasmo"),
+                    ismFskOnly() ? String("K czysc  Q wstecz  I info") :
+                    (ismScan ? "C SKAN wyl.            E/R prog K czysc Q wstecz" : "C SKAN E/R prog K czysc Q wstecz I info"));
         if (ismScan && !ismFskOnly()) drawIsmSlider();
         ismSlideLockGive();
     }
@@ -4137,23 +4105,19 @@ namespace SPECTRUM_Utils {
                 if (ismDetail) ismDetail = false;
                 else ismLeave();
                 break;
-            case 'f': case 'F':                     // 15.11: OOK 433 -> FSK 868 ciagle -> OOK + Bresser w tle
-                ismSetMode((ismFskMode + 1) % 4);   // 17.11: + FSK 868 Ecowitt / Fine Offset
+            case 'f': case 'F':                     // 20.11: modulacja OOK -> FSK Bresser -> FSK Ecowitt (ta sama czest.)
+                ismSetMode(ismFskMode + 1);
                 break;
             case 'c': case 'C':                     // 15.11: SKAN calego pasma 433 <-> jedno okno
-                if (ismFsk) {
-                    statusMsg = ismFskOnly() ? "Tryb FSK 868: najpierw F (powrot do OOK 433)" : "Chwila: okno 868 (Bresser)";
+                if (ismFskOnly()) {
+                    statusMsg = "SKAN tylko dla OOK (F = modulacja)";
                     break;
                 }
                 ismScan = !ismScan;
                 ismTune();
                 statusMsg = ismScan ? "SKAN 433,05-434,79 MHz (5 okien x 467 kHz)" : "SKAN wylaczony: " + fmtMHz(ismHz, 3) + " MHz";
                 break;
-            case 'n': case 'N': {
-                if (ismFsk) {
-                    statusMsg = ismFskOnly() ? "Tryb FSK 868: najpierw F (powrot do OOK 433)" : "Chwila: okno 868 (Bresser)";
-                    break;
-                }
+            case 'n': case 'N': {                   // 20.11: czestotliwosc dla kazdej modulacji (F jej nie zmienia)
                 uint8_t i = 0;
                 while (i < 4 && ISM_PRESET[i] != ismHz) i++;
                 if (ismScan) {                      // ze SKAN: najpierw biezaca czestotliwosc
@@ -4161,14 +4125,19 @@ namespace SPECTRUM_Utils {
                     i = (i + 3) % 4;
                 }
                 ismHz = ISM_PRESET[(i + 1) % 4];
-                ismTune();
-                statusMsg = ismHz == 868300000UL ? String("868,3 OOK. Bresser 7w1 nadaje FSK - nacisnij F")
-                                                 : "Czestotliwosc " + fmtMHz(ismHz, 3) + " MHz";   // 17.11
+                if (ismFskOnly()) {                 // FSK: radio od nowa na nowej czestotliwosci (kalibracja obrazu)
+                    ismFsk = false;
+                    ismRadioFsk();
+                } else {
+                    ismTune();
+                }
+                statusMsg = "Czestotliwosc " + fmtMHz(ismHz, 3) + " MHz, " + ismModName() +
+                            (ismHz == 868300000UL && !ismFskOnly() ? " (Bresser/Ecowitt: F)" : "");
                 break;
             }
             case 'b': case 'B':
-                if (ismFsk) {
-                    statusMsg = ismFskOnly() ? "Tryb FSK 868: najpierw F (powrot do OOK 433)" : "Chwila: okno 868 (Bresser)";
+                if (ismFskOnly()) {
+                    statusMsg = "FSK: pasmo stale 156 kHz (B tylko dla OOK)";
                     break;
                 }
                 if (ismScan) {
@@ -4688,21 +4657,23 @@ namespace SPECTRUM_Utils {
             case 181: spMark = spMark + mstep >= spN ? spN - 1 : spMark + mstep; break;   // w gore = wyzsza
             case 'z': case 'Z': spZoom(false); break;      // Z = oddal, X = przybliz (jak na mapach, uzytkownik 14.11)
             case 'x': case 'X': spZoom(true); break;
-            case 'u': case 'U':                     // podloga skali w gore
+            // 20.11 (uzytkownik: "zamien ze soba y oraz u a takze J oraz K ... te po lewej na minus, te po prawej na plus"):
+            // lewy klawisz = wykres mniejszy / nizej, prawy = wiekszy / wyzej (bylo odwrotnie)
+            case 'y': case 'Y':                     // podloga skali w gore = wykres nizej
                 dbBot = dbBot + 5 > -50 ? -50 : dbBot + 5;
-                statusMsg = "Podloga " + String(dbBot) + " dBm, gora " + String(dbTop()) + " (Y/U)";
+                statusMsg = "Podloga " + String(dbBot) + " dBm, gora " + String(dbTop()) + " (Y-/U+)";
                 break;
-            case 'y': case 'Y':                     // podloga skali w dol (14.11: z I na Y - I = INFO)
+            case 'u': case 'U':                     // podloga skali w dol = wykres wyzej (14.11: z I - I = INFO)
                 dbBot = dbBot - 5 < -150 ? -150 : dbBot - 5;
-                statusMsg = "Podloga " + String(dbBot) + " dBm, gora " + String(dbTop()) + " (Y/U)";
+                statusMsg = "Podloga " + String(dbBot) + " dBm, gora " + String(dbTop()) + " (Y-/U+)";
                 break;
-            case 'j': case 'J':                     // wysokosc skali mniejsza: wiecej szczegolow
+            case 'k': case 'K':                     // wysokosc skali mniejsza = wykres wiekszy, wiecej szczegolow
                 dbRange = dbRange - 10 < 20 ? 20 : dbRange - 10;
-                statusMsg = "Wysokosc " + String(dbRange) + " dB: " + String(dbBot) + ".." + String(dbTop()) + " (J/K)";
+                statusMsg = "Wysokosc " + String(dbRange) + " dB: " + String(dbBot) + ".." + String(dbTop()) + " (J-/K+)";
                 break;
-            case 'k': case 'K':                     // wysokosc skali wieksza
+            case 'j': case 'J':                     // wysokosc skali wieksza = wykres mniejszy
                 dbRange = dbRange + 10 > 120 ? 120 : dbRange + 10;
-                statusMsg = "Wysokosc " + String(dbRange) + " dB: " + String(dbBot) + ".." + String(dbTop()) + " (J/K)";
+                statusMsg = "Wysokosc " + String(dbRange) + " dB: " + String(dbBot) + ".." + String(dbTop()) + " (J-/K+)";
                 break;
             case 183: case 13: case 'm': case 'M': meterEnter(spFreq(spMark)); break;
             case 180: exit(); break;                                                      // A / w lewo = wyjscie
@@ -4881,8 +4852,29 @@ namespace SPECTRUM_Utils {
                     chSel = (chSel + 1) % chN;
                 } else if (detSel + 1 < detN) detSel++;
                 break;
-            case 'e': case 'E': scSql = scSql - 2 < -135 ? -135 : scSql - 2; break;    // 14.11: blokada E nizej, R wyzej
-            case 'r': case 'R': scSql = scSql + 2 > -40 ? -40 : scSql + 2; break;
+            // 20.11: SQL K nizej / L wyzej jak w Radio70 i SSTV (E zostaje: nizej); R = Radio70 na wybranej transmisji
+            case 'e': case 'E': case 'k': case 'K': scSql = scSql - 2 < -135 ? -135 : scSql - 2; break;
+            case 'l': case 'L': scSql = scSql + 2 > -40 ? -40 : scSql + 2; break;
+            case 'r': case 'R': {
+                #ifdef HAS_RADIO70
+                    const uint32_t hz = ch ? chFreq(scPause ? chSel : (chLock >= 0 ? chLock : chSel)) : detFreqSel();
+                    if (!hz) {
+                        statusMsg = "Brak wybranego sygnalu";
+                        break;
+                    }
+                    if (hz < 430000000UL || hz > 447000000UL) {
+                        statusMsg = "Radio70: tylko 430-447 MHz";
+                        break;
+                    }
+                    logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "WIDMO", "skaner -> Radio70 %s MHz",
+                               fmtMHz(hz, 5).c_str());
+                    exit();                         // radio z powrotem w LoRa, potem Radio70 jak z menu
+                    RADIO70_Utils::enterAt(hz, scList == L_DPMR ? 0 : 1);    // dPMR 6,25 kHz, reszta 12,5 kHz
+                    return;
+                #else
+                    break;
+                #endif
+            }
             case 180: backToSpectrum(); break;
             case ' ':
                 if (ch) {
@@ -5183,7 +5175,14 @@ namespace SPECTRUM_Utils {
         ismTrigDb = pr.getChar("iTr", 10);
         if (ismTrigDb < 4 || ismTrigDb > 30) ismTrigDb = 10;
         ismScan   = pr.getBool("iSc", false);
-        ismFskMode = pr.getUChar("iFk", 0) % 4;                 // 15.11: OOK / FSK 868 / OOK + Bresser w tle / 17.11 Ecowitt
+        if (pr.isKey("iMd")) {                                  // 20.11: F = modulacja 0 OOK / 1 Bresser / 2 Ecowitt
+            ismFskMode = pr.getUChar("iMd", 0) % 3;
+        } else {                                                // stary klucz: 0 OOK, 1 Bresser, 2 OOK+Bresser, 3 Ecowitt
+            const uint8_t fk = pr.getUChar("iFk", 0);
+            ismFskMode = fk == 1 ? 1 : (fk == 3 ? 2 : 0);
+            if (fk == 1 || fk == 3) ismHz = ISM_FSK_HZ;         // stare tryby FSK zawsze na 868,3
+        }
+        if (ismFskMode) ismScan = false;
         if (pr.getBytesLength("sLast") != sizeof(snSaved) || pr.getBytes("sLast", &snSaved, sizeof(snSaved)) != sizeof(snSaved) ||
             snSaved.ver != 1) snSaved.ver = 0;
         snSaved.id[sizeof(snSaved.id) - 1] = 0;
@@ -5240,7 +5239,7 @@ namespace SPECTRUM_Utils {
         pr.putUChar("iBw", ismBwIdx);
         pr.putChar("iTr", (int8_t)ismTrigDb);
         pr.putBool("iSc", ismScan);
-        pr.putUChar("iFk", ismFskMode);
+        pr.putUChar("iMd", ismFskMode);
         pr.end();
     }
 
@@ -5353,8 +5352,7 @@ namespace SPECTRUM_Utils {
                     break;
                 case SCR_ISM:                   // nasluch w zadaniu "ism" (rdzen 0); tu tylko wyniki i ekran
                     ismBoostEnd(false);
-                    if (ismFskOnly()) ismFskStep();          // 15.11: FSK 868 ciagle (Bresser / 17.11 Ecowitt) - radio w petli
-                    else if (ismFskMode == 2) ismBgStep();   // OOK 433 + okna 868 w tle
+                    if (ismFskOnly()) ismFskStep();          // FSK ciagle (Bresser / Ecowitt) - radio w petli
                     ismDrain();
                     if (ismPushPending) ismPushStrips();    // obraz czekajacy na szyne SPI
                     {

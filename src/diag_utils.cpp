@@ -3,6 +3,7 @@
  * This file is part of LoRa APRS Tracker (GPL-3.0-or-later).
  */
 
+#include <esp_core_dump.h>      // 20.11: #RESET - czy jest zrzut po bledzie programu
 #include <Arduino.h>
 #include "board_pinout.h"
 
@@ -38,6 +39,9 @@
 #ifdef HAS_RADIO70
     #include "radio70_utils.h"
 #endif
+#ifdef HAS_GAME
+    #include "game_utils.h"
+#endif
 #ifdef HAS_SSTV
     #include "sstv_utils.h"
 #endif
@@ -65,6 +69,12 @@ extern Configuration    Config;
 #endif
 
 bool diagDryTx = false;                         // "#D 1": pakiety tylko do logu, radio nie nadaje (testy SOS/statusu/digi)
+
+// 20.11: z LoRa_APRS_Tracker.cpp (powod restartu) i display.cpp (#BL)
+extern uint8_t  bootReason, badReason;
+extern uint16_t bootNo, badBoot, badCount;
+extern uint8_t  bootHist[8];
+void displayToggle(bool toggle);
 
 namespace DIAG_Utils {
 
@@ -221,10 +231,22 @@ namespace DIAG_Utils {
                 #ifdef HAS_RADIO70
                     RADIO70_Utils::serialCommand(l);
                 #endif
+            } else if (l.startsWith("#GAME")) {      // 20.11: Wyscigi (stan, wejscie, autopilot)
+                #ifdef HAS_GAME
+                    GAME_Utils::serialCommand(l);
+                #endif
             } else if (l.startsWith("#SSTV")) {      // 18.11: SSTV (stan, nadawanie, petla zwrotna koder -> dekoder)
                 #ifdef HAS_SSTV
                     SSTV_Utils::serialCommand(l);
                 #endif
+            } else if (l == "#LORAST") {               // 20.11: liczniki odbioru LoRa
+                LoRa_Utils::diagStats();
+            } else if (l.startsWith("#LORANF")) {      // 20.11: szum na kanale LoRa (#LORANF ms)
+                LoRa_Utils::diagNoise((uint32_t)l.substring(7).toInt() > 0 ? (uint32_t)l.substring(7).toInt() : 3000);
+            } else if (l.startsWith("#BL ")) {         // 20.11: podswietlenie ekranu 0/1 (czy ekran zakloca odbior)
+                displayToggle(l.substring(4).toInt() != 0);
+            } else if (l == "#CDCLR") {                // 20.11: skasuj zrzut po bledzie (stary, z poprzedniej wersji)
+                Serial.printf("#CDCLR %d\n", (int)esp_core_dump_image_erase());
             } else if (l == "#S") {
                 screenshot();
             } else if (l == "#W") {                    // ekran startowy jeszcze raz i od razu zrzut
@@ -482,6 +504,17 @@ namespace DIAG_Utils {
                     if (WIFIBT_Utils::isActive()) ekr = "WIFIBT";
                 #endif
                 Serial.printf("#INFO menu=%d heap=%u psram=%u ekran=%s\n", menuDisplay, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(), ekr);
+                {                                       // 20.11: powod restartu (1 wl., 3 programowy, 4 blad, 5-7 watchdog,
+                                                            // 9 spadek napiecia, 12 restart USB) i zrzut po bledzie
+                    size_t cdAddr = 0, cdSize = 0;
+                    const bool cd = esp_core_dump_image_get(&cdAddr, &cdSize) == ESP_OK;
+                    Serial.printf("#RESET start=%u powod=%u ostatni_zly=%u przy_starcie=%u zlych=%u zrzut=%u B czas_pracy=%lu s "
+                                  "historia=%u,%u,%u,%u,%u,%u,%u,%u\n",
+                                  (unsigned)bootNo, (unsigned)bootReason, (unsigned)badReason, (unsigned)badBoot,
+                                  (unsigned)badCount, cd ? (unsigned)cdSize : 0U, (unsigned long)(millis() / 1000),
+                                  bootHist[0], bootHist[1], bootHist[2], bootHist[3], bootHist[4], bootHist[5], bootHist[6],
+                                  bootHist[7]);
+                }
                 #ifdef HAS_MAP
                     MAP_Utils::diagInfo();
                 #endif

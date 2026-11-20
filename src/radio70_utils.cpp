@@ -54,6 +54,7 @@ extern bool             transmitFlag;
 extern bool             bluetoothActive;
 extern TFT_eSPI         tft;                        // display.cpp (test #R70SPICHK)
 void displayWake();                                 // display.cpp: SLPOUT + DISPON
+void displayNop();                                  // display.cpp: NOP ST7789 (pierwszy zapis po radiu na wspolnej szynie)
 void displayPushRegion(int x, int y, int w, int h); // display.cpp: prostokat bufora ekranu -> TFT
 
 namespace RADIO70_Utils {
@@ -1053,6 +1054,10 @@ namespace RADIO70_Utils {
         const uint32_t t0 = millis();
         while (!nrDone && millis() - t0 < 300) vTaskDelay(1);
         nrTask = nullptr;
+        if (nrDone && nrRing) {                     // 20.11: 16 KB RAM wewnetrznej z powrotem (GLOS potrzebuje 24 KB w jednym
+            heap_caps_free(nrRing);                 // kawalku na stos zadania; zostawal na stale po pierwszym Radio70)
+            nrRing = nullptr;
+        }
     }
 
     inline int16_t beepMix(int16_t a) {             // 18.11: ton zamiast fonii (sygnal SSTV), ~30 % pelnej skali
@@ -2017,7 +2022,7 @@ namespace RADIO70_Utils {
             "H / J   glosnik: glosnosc odbioru 0-10",
             "E / R   mic: czulosc mikrofonu 1-10 (1 = malo)",
             "N       redukcja szumu odbioru wl./wyl. (NR)",
-            "K / L   blokada szumow SQL (dBm)",
+            "K / L   SQL (dBm)",
             "O / P   moc nadawania -9 ... 22 dBm",
             "C / V   ton CTCSS (kody PMR 1-38) / wyl.",
             "Q       wyjscie (tracker APRS wraca)",
@@ -2501,6 +2506,27 @@ namespace RADIO70_Utils {
         extRect(0, 320, y0, y1);
     }
 
+    // 20.11 (uzytkownik: "na ekranie SSTV glosnosc, moc, sql i inne parametry sie nie zmieniaja do czasu nadania"):
+    // prostokat od razu przez szyne SPI - ta sama droga co pelny obraz po nadawaniu (on pokazywal nowe wartosci); przy
+    // odbiorze luka w fonii na czas wysylki (kolumna ustawien SSTV ~6 ms), tylko po klawiszu
+    void extPushRect(int x0, int x1, int y0, int y1) {
+        if (!extOn) return;
+        if (extSrc == 0 && engTask && mode == M_RX && engMode == M_RX) {
+            if (!busTake(60)) {
+                requestRect(x0, x1, y0, y1);        // szyna nie przyszla: zwykla droga przez zadanie
+                return;
+            }
+            uiPushOk++;
+            displayNop();                           // zbocze zegara po radiu "zjada" NOP, nie obraz
+            TFTCANVAS_Utils::pushRegion(x0, y0, x1 - x0, y1 - y0);
+            busGive();
+        } else if (extSrc == 1) {
+            TFTCANVAS_Utils::pushRegion(x0, y0, x1 - x0, y1 - y0);   // mikrofon: szyna wolna
+        } else {
+            extRect(x0, x1, y0, y1);
+        }
+    }
+
     bool extBusHeld = false;
 
     bool extBusTake(uint32_t ms) {                  // szyna SPI dla petli glownej (karta SD) - przy odbiorze luka w fonii
@@ -2534,6 +2560,37 @@ namespace RADIO70_Utils {
     void extPushAll() {                             // pelny obraz (przy odbiorze: luka ~40 ms w fonii)
         if (extOn && extSrc == 0 && engTask) pushAll();
         else TFTCANVAS_Utils::push();
+    }
+
+    // 20.11 (uzytkownik: "wpisujac freq do SSTV chcialbym miec odnosnik do pamieci M ... te same pamieci co na radio70")
+    int memCount() { return PMR_N + MEM_N; }
+
+    bool memEntry(int k, uint32_t& hz, uint8_t& w, String& name) {
+        if (!loaded) {
+            loadSettings();
+            loaded = true;
+        }
+        name = (k >= 0 && k < PMR_N + MEM_N) ? memName(k) : String("");
+        return memGet(k, hz, w);
+    }
+
+    // 20.11 (uzytkownik: "na ekranie skanera pmr ... dodaj skrot r na danej transmisji ... przelaczy ze skanera na radio70
+    // na dany kanal"): czestotliwosc i szerokosc z WIDMA, CTCSS wylaczony (skaner slyszy kazdy ton), etykieta PMR n / Mn
+    // sama z czestotliwosci (drawLabel); dalej jak wejscie z menu (start w nastepnym obiegu petli)
+    void enterAt(uint32_t hz, uint8_t w) {
+        if (active || extOn) return;
+        if (!loaded) {
+            loadSettings();
+            loaded = true;
+        }
+        if (hz >= F_MIN && hz <= F_MAX) {
+            freqHz = hz;
+            wIdx   = w % W_N;
+            memIdx = -1;
+            ctIdx  = 0;
+            ctOk   = false;
+        }
+        enter();
     }
 
     void ctDetect() {                               // petla glowna co 200 ms (~0,3 ms obliczen, rdzen 1)
@@ -2626,7 +2683,11 @@ namespace RADIO70_Utils {
                 partialArea(P_AFC);
             }
         }
-        if (partial && screen == SCR_MAIN && mode != M_TX) {    // tylko zmienione obszary (glosnik/SQL/moc/mic/krok/CTCSS)
+        // 20.11 (uzytkownik: "na ekranie radio70 ... jak zmieniam parametry to wystepuja bugi podczas rysowania, w roznych
+        // miejscach skacze lekko ekran"): obszar byl czyszczony i rysowany od razu, a zadanie radia w tym samym czasie
+        // wysylalo z bufora wiersze (poprzedniej zmiany albo S-metra) = na ekran szly wiersze w polowie narysowane. Teraz
+        // jak S-metr: rysowanie dopiero, gdy zadanie nic nie wysyla (najdalej ~0,2 s po klawiszu).
+        if (partial && screen == SCR_MAIN && mode != M_TX && (!engTask || (stripY < 0 && sendRow < 0))) {
             const uint8_t m = partMask;
             partMask = 0;
             partial  = false;

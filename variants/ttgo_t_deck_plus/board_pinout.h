@@ -97,6 +97,7 @@
     #define APPS_IN_EXTRAS          // 15.11 (uzytkownik): MAPA, POCSAG, GLOS, WIDMO w Dodatkach; menu glowne 1-6 jak CA2RXU
     #define HAS_RADIO70             // 17.11 (uzytkownik): 7.Radio70 - proba radia FM 70 cm / PMR na SX1262
     #define HAS_SSTV                // 18.11 (uzytkownik): Dodatki > SSTV - odbior (Radio70 / mikrofon) i nadawanie (Radio70)
+    #define HAS_GAME                // 20.11 (uzytkownik): Dodatki > Wyscigi - auta z gory na drogach mapy, gra przez radio ISM
     #define SCREEN_FLASHLIGHT       // 14.11: latarka = bialy ekran na pelnej jasnosci (T-Deck nie ma diody)
     #define NO_GPIO_LEDS            // 14.11: diody TX / wiadomosc / latarka z konfiguracji pominiete - domyslne piny CA2RXU
                                     // 13 / 2 / 14 to na T-Decku Plus BUSY radia LoRa, kulka w prawo i dane mikrofonu

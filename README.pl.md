@@ -1,4 +1,4 @@
-# T-Deck Plus: LoRa APRS + POCSAG + GŁOS + WIDMO + SSTV + Radio70
+# T-Deck Plus: LoRa APRS + POCSAG + GŁOS + WIDMO + SSTV + Radio70 + Wyścigi
 
 > [!IMPORTANT]
 > **🇵🇱 Program jest w języku polskim:** menu, ekrany, strony INFO, panel WWW i instrukcja.
@@ -45,6 +45,21 @@ Zrzuty zrobione na T-Decku przez USB. Treść wiadomości i znaki innych stacji 
   i polaryzację program szuka sam. Numer seryjny, ramka, bateria, satelity, czas UTC, pozycja, wysokość,
   wznoszenie, prędkość i kurs; z własnym GPS także odległość, azymut i elewacja. **M** = tor lotu na mapie.
 
+### Wyścigi — auta z góry na prawdziwych ulicach, gra przez radio
+
+| | |
+|:---:|:---:|
+| ![Wyścig](docs/screenshots/18_racing.png)<br>**Wyścig na ulicach z mapy offline** | ![Poczekalnia](docs/screenshots/19_racing_lobby.png)<br>**Poczekalnia — gracze, którzy dołączyli przez radio** |
+
+- Trasa to plansza 2 × 2 km z mapy wokół Twojej pozycji GPS (bez GPS: najbliższe miasto, **M** w menu
+  gry wybiera inne), 6 punktów kontrolnych na drogach i linia startu. Po trawie i polnych wolniej.
+- **Trening** z dwoma rywalami komputera (jadą drogami) albo **wyścig 2–4 T-Decków przez radio**:
+  jeden zakłada, pozostali dołączają (**D**), odliczanie startuje u wszystkich naraz, wyniki widzi każdy.
+- Łącze: **GFSK 50 kbit/s na 434,300 MHz, 10 mW** (pasmo ISM, poniżej 10 % czasu nadawania — zmierzone
+  ok. 4 % u zakładającego). Zakładający 10 razy na sekundę nadaje stan wszystkich aut i wywołuje
+  jednego gracza, ten od razu odpowiada — nikt nie nadaje naraz. LoRa APRS w czasie gry stoi.
+- Auta się zderzają i odbijają, dźwięk silnika ze zmianą biegów, pisk opon w poślizgu, huk zderzenia.
+
 ## Co dodaje ta wersja
 
 Wszystkie tryby są w **6. Dodatki**; w nawiasie skrót z ekranu głównego. Na każdym ekranie klawisz
@@ -55,10 +70,11 @@ Wszystkie tryby są w **6. Dodatki**; w nawiasie skrót z ekranu głównego. Na 
 | **Mapa** (M) | Mapa Polski bez internetu (OpenStreetMap): stacje APRS z historią pozycji, Twój ślad i Twoje ramki, opis stacji, zoom palcami, eksport śladu do KML (Google Earth) |
 | **POCSAG** (P) | Pager POCSAG 512 / 1200 / 2400 bit/s — odbiór i nadawanie, lista 50 wiadomości (zostaje po restarcie), mój RIC, RIC grupowy, odpowiedzi |
 | **GŁOS** (V) | Wiadomości głosowe Codec2 (700C … 3200) wysyłane pakietami LoRa, także przez digipeater |
-| **WIDMO** (W) | Analizator widma z wodospadem, miernik i **mapa lisa** (szukanie nadajnika), skaner PMR / dPMR / 70 cm, dekoder radiosond **SONDA** (RS41, M20, M10, DFM) |
-| **Radio70** | Odbiór i nadawanie FM na układzie LoRa SX1262: kanały, pamięci, blokada szumów, regulacja mocy |
-| **SSTV** | Odbiór (z Radio70 lub mikrofonu) i nadawanie obrazów SSTV: Martin M1, Scottie S1, Robot 36, PD90 z nagłówkiem VIS |
-| **Dekoder ISM** (T) | Czujniki temperatury i stacje pogody 433 MHz, piloty (dekodery rtl_433), wykresy pogody, lista 24 h |
+| **WIDMO** (W) | Analizator widma z wodospadem, miernik i **mapa lisa** (szukanie nadajnika), skaner PMR / dPMR / 70 cm (**R** = odsłuch wybranego kanału w Radio70), dekoder radiosond **SONDA** (RS41, M20, M10, DFM) |
+| **Radio70** (R) | Odbiór i nadawanie FM na układzie LoRa SX1262: kanały, pamięci, SQL, regulacja mocy |
+| **SSTV** (S) | Odbiór (z Radio70 lub mikrofonu) i nadawanie obrazów SSTV: Martin M1, Scottie S1, Robot 36, PD90 z nagłówkiem VIS; pamięci częstotliwości wspólne z Radio70 |
+| **Dekoder ISM** (T) | Czujniki temperatury, stacje pogody, piloty: **N** = częstotliwość (433,92 / 433,42 / 868,3 / 315 MHz), **F** = modulacja na tej częstotliwości — OOK (dekodery rtl_433), FSK Bresser 7w1, FSK Ecowitt / Fine Offset; wykresy pogody, lista 24 h |
+| **Wyścigi** (J) | Auta z góry na prawdziwych ulicach z mapy: trening z rywalami komputera albo 2–4 T-Decki przez radio (opis wyżej) |
 | **Informacje GPS** (G) | Satelity na niebie (wszystkie systemy), pozycja, wysokość, prędkość, lokator |
 | **Analizator WiFi / BT** | Sieci WiFi 2,4 GHz i urządzenia Bluetooth LE (także lokalizatory) |
 
@@ -66,6 +82,13 @@ Wszystkie tryby są w **6. Dodatki**; w nawiasie skrót z ekranu głównego. Na 
 na ekranie głównym, czas UTC / PL (zima / lato), echo własnych ramek przez digipeater, czytelny
 dekoder pakietów (pogoda, telemetria, obiekty), stacje w pobliżu z azymutem, dźwięki przez głośnik,
 blokada klawiatury, latarka, S.O.S. (Mic-E Emergency), panel WWW po polsku i czytelny na telefonie.
+
+**Zmiany 20.11.2026:** gra Wyścigi; dekoder ISM: N = częstotliwość, F = modulacja (bez trybu
+mieszanego); skala WIDMA: **Y / J** = wykres niżej / mniejszy, **U / K** = wyżej / większy; „SQL” zamiast
+„blokada” na wszystkich ekranach; w skanerze **R** → Radio70, SQL skanera na **K / L**; SSTV: **F**, potem
+**M** = pamięci Radio70; ustawienia Radio70 / SSTV zmieniają się od razu i nie migają; GŁOS znów nagrywa
+po użyciu dekodera ISM (pamięć); mapa nie przesuwa się od pojedynczego kroku kulki przy drganiach;
+zapis przyczyny restartu (diagnostyka).
 
 Szczegółowa instrukcja obsługi: [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
 
@@ -79,8 +102,8 @@ Szczegółowa instrukcja obsługi: [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
 - Cyfry i znaki: **Alt** + klawisz (nadruk na klawiszach); **Shift + $** = `=`. W polach częstotliwości
   i RIC można literami: W E R S D F Z X C = 1…9, O = 0, M = kropka.
 - Skróty na ekranie głównym: **M** mapa, **P** POCSAG, **V** głos, **W** widmo, **R** Radio70, **S** SSTV,
-  **T** dekoder ISM, **G** informacje GPS, **B** blokada klawiatury, **K** podświetlenie klawiatury,
-  **L** latarka; **D**, ENTER albo kulka w prawo = menu (cyfry 1–6 wybierają pozycję).
+  **T** dekoder ISM, **G** informacje GPS, **J** wyścigi, **B** blokada klawiatury, **K** podświetlenie
+  klawiatury, **L** latarka; **D**, ENTER albo kulka w prawo = menu (cyfry 1–6 wybierają pozycję).
 
 **Kulka** — góra / dół / w lewo / w prawo; w menu trackera w prawo = dalej, w lewo = wstecz;
 klik = w dół, długie wciśnięcie = ENTER, 2× klik = wstecz.
@@ -100,10 +123,16 @@ klik = w dół, długie wciśnięcie = ENTER, 2× klik = wstecz.
 - dotyk: stuknięcie w stację albo moją ramkę = opis, przeciąganie jednym palcem = przesuwanie,
   **dwa palce = zoom** (miejsce spod palców zostaje pod palcami).
 
+**Wyścigi** — **A / D** skręt (każde naciśnięcie skręca ok. 0,15 s; klawiatura T-Decka nie zgłasza
+puszczenia klawisza), **I** więcej gazu, **K** mniej gazu / hamulec (5 stopni, auto trzyma wybrany),
+**SPACJA** ręczny (poślizg), **R** na ostatni punkt kontrolny, **Q** wstecz. Menu gry: **T** trening,
+**Z** załóż wyścig, **D** dołącz, **K / L** okrążenia, **M** inne miasto, **V** głośność.
+
 ## Wgrywanie
 
 Gotowy plik jest w zakładce **[Releases](../../releases)**: jeden obraz wgrywany **od adresu 0x0**
-(bootloader, partycje, program i mapa w jednym pliku).
+(bootloader, partycje, program i mapa w jednym pliku). **Aktualizacja z wydania 19.11.2026:** wystarczy
+sam program **od adresu 0x10000** — ustawienia, ślad i wiadomości zostają.
 
 > **Uwaga:** wgranie czyści pamięć T-Decka (znak, profile LoRa, ślad, wiadomości). Wcześniej zapisz
 > konfigurację: panel WWW → Administracja → Kopia zapasowa → Pobierz.
