@@ -22,6 +22,7 @@ namespace VOICE_Utils {
     void loop();                                // zawsze w petli trackera
     void serialCommand(String l);               // test: wiersz "#V ..." (DIAG_Utils, -D DEV_DIAG)
     bool screenActive();                        // ekran glosu (albo powiadomienie) zajmuje wyswietlacz
+    bool textEntry();                           // 29.11: wpisywanie znaku adresata / MHz
     void enter();                               // ekran glosu (menu 8.GLOS)
     void processKey(char key);
     void joystick(char key);                    // z przerwania kulki: tylko kolejka

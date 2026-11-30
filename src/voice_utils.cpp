@@ -6,6 +6,8 @@
  * Kodek liczy osobne zadanie na rdzeniu 0 (procesor na ten czas 240 MHz, potem z powrotem 80 MHz).
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
+#include <esp_heap_caps.h>
 #include "info_screen.h"           // 14.11: strona INFO (klawisz I)
 #include <Preferences.h>     // poza #ifdef: wyszukiwarka bibliotek PlatformIO nie widzi makr z board_pinout.h
 #include "board_pinout.h"
@@ -123,9 +125,19 @@ namespace VOICE_Utils {
     Settings            cfg;
     Preferences         prefs;
     std::vector<VMsg>   msgs;               // najnowsza pierwsza
-    Asm                 asmb[2];
+    // 22.11: bufory glosu w PSRAM (przy pierwszym uzyciu) - ~25 KB RAM wewnetrznego dla WiFi / strony WWW
+    void* psAlloc(size_t n) {
+        void* p = heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM);
+        return p ? p : calloc(1, n);
+    }
+    Asm (&asmbRef())[2] {
+        static Asm (*p)[2] = (Asm(*)[2])psAlloc(sizeof(Asm) * 2);
+        return *p;
+    }
+    #define asmb (asmbRef())
 
     Screen              screen          = SCR_LIST;
+    bool textEntry() { return screen == SCR_TARGET || screen == SCR_FREQ; }      // 29.11: Kulka "tylko pisanie"
     bool                active          = false;    // ekran glosu
     bool                uiDirty         = true;
     uint32_t            lastDrawMs      = 0;
@@ -164,7 +176,11 @@ namespace VOICE_Utils {
     uint8_t             jobMode         = MODE_700C;
     uint16_t            jobMaxFrames    = 0;
     uint16_t            jobTotalFrames  = 0;
-    uint8_t             jobBuf[JOB_BYTES + 8];
+    uint8_t* jobBufRef() {
+        static uint8_t* p = (uint8_t*)psAlloc(JOB_BYTES + 8);
+        return p;
+    }
+    #define jobBuf (jobBufRef())
     uint8_t             jobSilent[FRAMES_MAX / 8 + 1];
     bool                cpuHigh         = false;
     bool                es7210Ready     = false;
@@ -497,12 +513,14 @@ namespace VOICE_Utils {
     void saveMessage(FileHdr& h, const uint8_t data[][PART_MAX]) {
         uint16_t seq = cfg.nextSeq++;
         saveSettings();
-        File f = SPIFFS.open(fileName(seq), "w");
-        if (!f) return;
+        MemOut f;                                   // 23.11: zapis z kontrola rozmiaru
         h.magic = FILE_MAGIC;
         f.write((const uint8_t*)&h, sizeof(h));
         for (uint8_t k = 0; k < h.tot; k++) if (h.mask & (1UL << k)) f.write(data[k], h.len[k]);
-        f.close();
+        if (!f.saveNew(SPIFFS, fileName(seq))) {
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "VOICE", "zapis wiadomosci nieudany");
+            return;
+        }
         VMsg m;
         m.seq    = seq;
         m.h      = h;
@@ -526,7 +544,7 @@ namespace VOICE_Utils {
             return false;
         }
         int bpf = bitsPerFrame(h.mode);
-        memset(jobBuf, 0, sizeof(jobBuf));
+        memset(jobBuf, 0, JOB_BYTES + 8);
         memset(jobSilent, 0, sizeof(jobSilent));
         uint16_t fr = 0;
         uint8_t part[PART_MAX];
@@ -740,7 +758,7 @@ namespace VOICE_Utils {
     // wejscie 8 kHz, wyjscie 16 kHz stereo; gainEnd >= 0: wzmocnienie plynnie od gain do gainEnd w ramce
     // (w dol w 4 ms, w gore przez cala ramke - bez trzaskow przy zmianie)
     void spkWriteMono(const int16_t* pcm, int n, float gain, float gainEnd = -1.0f) {
-        static int16_t st[4 * 320];
+        static int16_t* const st = (int16_t*)psAlloc(sizeof(int16_t) * 4 * 320);     // 22.11: PSRAM
         if (n > 320) n = 320;
         if (gainEnd < 0.0f) gainEnd = gain;
         for (int i = 0; i < n; i++) {
@@ -964,8 +982,8 @@ namespace VOICE_Utils {
         }
         const int nch = micChannels();
         const int nslots = micMode ? TDM_SLOTS : 2;
-        static int16_t raw[TDM_SLOTS * 320];           // pol ramki 40 ms: 320 ramek 16 kHz x nslots szczelin
-        static int16_t tdm[4][320];                    // TDM: rozkodowane kanaly 1..4
+        static int16_t* const raw = (int16_t*)psAlloc(sizeof(int16_t) * TDM_SLOTS * 320);   // pol ramki 40 ms (PSRAM)
+        static int16_t (*const tdm)[320] = (int16_t(*)[320])psAlloc(sizeof(int16_t) * 4 * 320);   // TDM 1..4 (PSRAM)
         static float ym[320];
         int16_t pcm[320];
         uint8_t bits[8];
@@ -1624,7 +1642,7 @@ namespace VOICE_Utils {
         if (maxF > FRAMES_MAX) maxF = FRAMES_MAX;
         jobMaxFrames = (uint16_t)maxF;
         jobMode      = cfg.codec;
-        memset(jobBuf, 0, sizeof(jobBuf));
+        memset(jobBuf, 0, JOB_BYTES + 8);
         freeTest();                             // bufor testu zajmuje dopiero zadanie nagrywania (po stosie i kodeku)
         testRaw = false;                        // zrzuty surowych ramek TDM zrobione 11.11 (format rozszyfrowany)
         screen    = SCR_RECORD;                 // ekran nagrywania raz, przed startem (w trakcie nagrywania ekran stoi)
@@ -1712,7 +1730,7 @@ namespace VOICE_Utils {
         ownIds[ownIdPos] = tx.id;
         ownIdPos = (ownIdPos + 1) % 8;
         String hdr = aprsHeader(recRouteDigi);
-        static uint8_t partData[MAX_PARTS][PART_MAX];
+        static uint8_t (*const partData)[PART_MAX] = (uint8_t(*)[PART_MAX])psAlloc((size_t)MAX_PARTS * PART_MAX);   // PSRAM
         FileHdr fh = {};
         for (uint8_t k = 0; k < tot; k++) {
             uint16_t f0 = (uint16_t)k * fpp;

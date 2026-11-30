@@ -6,6 +6,7 @@
 
 #include "board_pinout.h"
 #include "info_screen.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
 
 #if defined(HAS_TFT) && (defined(HAS_POCSAG) || defined(HAS_VOICE))
 
@@ -13,17 +14,36 @@
 
 namespace INFO_Screen {
 
-    const char* const T_MAIN[] = {             // 18.11: przepisane (Radio70 w Dodatkach), do 20 wierszy
-        "KLAWISZE (tylko na ekranie glownym):",
-        " ENTER / D / kulka w prawo  menu",
-        " M mapa  W widmo  P POCSAG  V glos  T ISM  G GPS",
-        " R Radio70 (radio FM 70 cm)   S SSTV (obrazy)",
-        " K podswietlenie klawiatury   L latarka",
-        " B blokada klawiatury (klodka, B zdejmuje)",
-        " I ta strona (INFO pod I na kazdym ekranie)",
+    const char* const T_MAIN[] = {             // 21.11: klawisze w 3 kolumnach + nowe funkcje (strona 1 z 2)
+        "KLAWISZE na ekranie glownym:",
+        " M mapa APRS     W widmo         P POCSAG",
+        " V glos Codec2   T dekoder ISM   G GPS info",
+        " R Radio70 FM    S SSTV obrazy   E MESH",
+        " Z SATELITY      J gra Wyscigi   L latarka",
+        " K podsw. klaw.  B blokada klaw. I ta strona",
+        " A APRS 2m       U Radio 2m RX   N stacje LoRa",
+        " D/ENTER = menu",
+        "NOWE:",
+        " E MESH: Meshtastic + MeshCore (tylko odbior),",
+        "  AUTO rozpoznaje preset; T wiadomosci z reakcjami,",
+        "  G tylko MT/MC, M mapa, ENTER wezel: info, pakiety.",
+        " Z SATELITY: lista przelotow 'za 1h23', ENTER:",
+        "  A/D satelita, W/S przelot, ENTER wykres elewacji;",
+        "  Z SSTV, R radio, oba z Dopplerem; F czestotliwosc;",
+        "  M mapa swiata, U ulubione, T TLE przez WiFi.",
+        " U RADIO 2M: odbior FM 144-148 MHz (bez nadawania),",
+        "  W/S kanal, F MHz, APRS w tle; nastawy osobno.",
+        " A APRS 2m, N stacje LoRa: listy z symbolami APRS.",
+        "D / kulka w prawo = strona 2 (menu, dotyk, konfig.)",
+    };
+
+    const char* const T_MAIN2[] = {            // 21.11: strona 2 z 2
         "MENU 6.Dodatki: Mapa, Pocsag, Glos, Widmo, ISM,",
-        " Radio70, SSTV, Informacje GPS, Analizator WiFi/BT,",
-        " e-mail z pozycja, Digi, SOS, Beacon, Latarka.",
+        " Radio70, SSTV, Mesh, Satelity, Informacje GPS,",
+        " Analizator WiFi/BT, e-mail z pozycja, Digi, SOS,",
+        " Beacon, Latarka, Wyscigi, APRS 2m, Radio 2m.",
+        "I w kazdym module = jego klawisze i kolory.",
+        "Ekran startowy: wszystkie moduly w 3 kolumnach.",
         "PISANIE: Shift + $ = znak \"=\" (komendy APRS)",
         "DOTYK: przyciski Wyslij / Menu / Wyjdz; w menu",
         " przeciagniecie = kulka, dwuklik = zatwierdz.",
@@ -33,6 +53,9 @@ namespace INFO_Screen {
         "Konfiguracja > Czas: UTC albo PL (zima/lato).",
         "Stacje > Dekoder pakietow: ostatni pakiet,",
         " komentarz czytelnie (pogoda, PHG, radio).",
+        "WiFi: haslo zapisane w Satelitach (T / N) i w",
+        " Analizatorze WiFi jest wspolne (8 sieci).",
+        "3 x klik kulki = panel WWW (konfiguracja).",
     };
 
     const char* const T_MAP[] = {
@@ -47,13 +70,14 @@ namespace INFO_Screen {
         "DOTYK: stuknij stacje / kropke = opis u gory,",
         " przeciagnij = przesun, 2 palce = zoom.",
         "KLAWISZE: Z oddal  X przybliz  WASD/kulka przesun",
-        " C srodek na mnie   N/B nastepna/poprzednia stacja",
-        " ENTER opis stacji  P wszystko o stacji (sciezka)",
-        " H/J kontrast mapy slabiej/mocniej (co 5%), T tryb",
-        " dzienny/nocny  K czysc moje dane (pyta)  Q wyjscie",
-        "LIS: kratki zbiera miernik (WIDMO > miernik), M =",
-        " mapa. Kolor = najmocniejszy sygnal w kratce, skala",
-        " stala co 10 dB; zostaja, az K (pyta) je skasuje.",
+        " C srodek na mnie   B/N poprzednia/nastepna stacja",
+        " (opis u gory)  ENTER = wszystko o wybranej stacji",
+        " H/J kontrast mapy (co 5%)  T tryb dzienny/nocny",
+        " K czysc moje dane (pyta)  Q wyjscie",
+        " R TRASY (przejazdy, KML, nagrywanie, odtwarzanie)",
+        " V NAWIGACJA (mapa za mna, P polnoc / kierunek)",
+        "LIS (WIDMO > miernik > M): kratki = najmocniejszy",
+        " sygnal, skala co 10 dB; K kasuje. Srodek = Ty.",
         "SONDA (WIDMO > sonda > M): balon i jej lot.",
     };
 
@@ -63,10 +87,10 @@ namespace INFO_Screen {
         " B pasmo  F czestotliwosc  N zakres  O od-do",
         " M miernik  C skaner  R sonda  T dekoder ISM",
         "MIERNIK (lis): kulka gora/dol = strojenie,",
-        " E/R SQL nizej/wyzej  J/K tlumik  T dzwiek",
+        " A/D SQL wyzej/nizej  J/K tlumik  T dzwiek",
         " G krok  L/Y lis  ENTER szczyt  M mapa lisa",
         " (kratki zbiera tez bez mapy; na mapie K kasuj).",
-        "SKANER: kulka kanal  SPACJA pauza  K/L SQL",
+        "SKANER: kulka kanal  SPACJA pauza  A/D SQL",
         " Z pomin  ENTER miernik  R Radio70  G sonda",
         "SONDA: RS41 / M20 / M10 / DFM  T typ  G auto",
         " N szukaj typu od nowa",
@@ -205,21 +229,130 @@ namespace INFO_Screen {
         "N co nadac: plansza / moj obraz / odebrany z",
         " nakladka (de ZNAK 595 - odpowiedz na obraz).",
         "M moje obrazy: JPG/BMP z karty (folder /sstv) albo",
-        " z panelu WWW (192.168.4.1/sstv); ENTER = wybierz.",
-        "G galeria odebranych: W/S, ENTER = odpowiedz tym",
+        " panel WWW (192.168.4.1/sstv); A/D wybor, ENTER.",
+        "G galeria odebranych: A/D, ENTER = odpowiedz tym",
         " obrazem z nakladka, K kasuj (2x K).",
-        "W/S kanal 12,5 kHz  F MHz  X 12,5/25 kHz  K/L SQL",
+        "W/S kanal 12,5 kHz  F MHz  X 12,5/25 kHz  A/D SQL",
         " F, potem M = pamieci Radio70 (PMR 1-16, M1-M20)",
         "H/J glosnik  V caly ekran  C wyczysc  Q wyjscie",
         "Pasek u gory: stan, linie, tryb, sila sygnalu",
         " (zolta kreska = prog SQL) / poziom mikrofonu.",
         "Dekoder: PicoSSTV (J. P. Dawson, MIT) z trail-mate.",
+        "W tle dekoder APRS: ramki na pasku i w APRS 2m (A).",
+    };
+
+    const char* const T_MESH[] = {             // 20.11
+        "Odbior Meshtastic i MeshCore (tylko RX, 868 MHz).",
+        "F tryb: AUTO sam rozpoznaje presety (wszystkie MT",
+        " regionu + MC SF8/SF6/SF7/szeroki), slucha ciagle",
+        " najruchliwszego, reszte sprawdza krotko (A).",
+        " Reczne: Meshtastic (N) / MeshCore (B) / oba.",
+        "V/L/T/P/A widok: WEZLY / WIADOMOSCI / PAKIETY /",
+        " PRESETY; W/S wybor, ENTER szczegoly, M mapa.",
+        "WEZLY: O sortuj (ostatnio/nazwa/odleglosc/siec),",
+        " G siec (obie/MT/MC); znaczek MT ziel., MC fiolet.",
+        "SZCZEGOLY: 1 info 2 historia 3 pakiety 4 wiadom.,",
+        " B/N poprzedni/nastepny wezel, M mapa na wezle.",
+        "WIADOMOSCI: C kanal; T:n u gory = nowe.",
+        "Nazwy: Meshtastic nadaje je co ~3 h - wczesniej",
+        " numer !abcd1234 (potem sam sie zmienia).",
+        "Kanaly MT domyslne i z wlasna nazwa (klucz AQ==);",
+        " MC Public + #nazwa (H dodaj, X w PRESETY usuwa).",
+        "Mapa M: tylko wezly MESH (kolko MT, kwadrat MC).",
+        "Pamiec 500 wezlow + historia, zostaje po wylacz.",
+        "K czysc (pyta). Q wyjscie - tracker APRS wraca.",
+    };
+
+    const char* const T_SAT[] = {              // 21.11
+        "Przeloty satelitow amatorskich (TLE + SGP4).",
+        "T = TLE z CelesTrak przez WiFi (+ zegar z NTP).",
+        " Bez zapisanego hasla: lista sieci, wpisz haslo -",
+        " zapisze sie (wspolne z Analizatorem). N = sieci.",
+        "LISTA: TERAZ zielony, za <15 min zolty, 'za 1h23'",
+        " = nastepny przelot; Z/R/P z prawej = czym odebrac.",
+        " L = wszystkie z bazy, U = ulubiony (*).",
+        "SZCZEGOLY (ENTER): az/el/odleglosc, nastepny przelot",
+        " za ..., niebo z torem, 5 przelotow. A/D = satelita.",
+        "F = czestotliwosc (satelita z kilkoma nadajnikami).",
+        "Z = SSTV: dekoder obrazow (Robot 36/72, Martin...)",
+        " z Dopplerem co 0,5 s, obrazy zapisuja sie same.",
+        "R = RADIO (FM z Dopplerem, bez nadawania), P = APRS:",
+        " ramki do APRS 2m (A); 2 m = eksperyment SX1262.",
+        "W/S + ENTER = przelot: wykres, AOS/LOS, A/D dalej.",
+        "M = MAPA swiata na satelicie: zielony = jego zasieg,",
+        " czerwony = przelot, Z/X zoom, ENTER ja/satelita.",
+        "QTH: GPS albo ostatnia. TLE >3 dni pobiera sie",
+        " samo (zapisana siec); >7 dni na pomaranczowo.",
+        "Czestotliwosci: baza SatNOGS (21.11). Q = wstecz.",
+    };
+
+    const char* const T_TRASY[] = {            // 29.11
+        "LISTA: pomaranczowa kropka = trasa zapisana (KML z",
+        " panelu WWW, nagranie N, zapis Z), limonka = przejazd",
+        " z mojego sladu GPS (nowy po postoju > 15 min).",
+        "KLAWISZE: W/S wybor  ENTER szczegoly  M mapa trasy",
+        " O odtworz  V nawigacja po trasie  K usun (pyta)",
+        " N nagrywaj / stop i zapisz  Z zapisz przejazd",
+        "SZCZEGOLY: czas, dystans, predkosc sr./max, wysokosc,",
+        " dane z pliku; wykres: predkosc (kolory) i wysokosc",
+        " (biala linia). B/N poprzednia/nastepna  Q lista",
+        "NAGRYWANIE: N zaczyna (czerwone REC), drugie N konczy:",
+        " nazwa z klawiatury, ENTER zapisuje w T-Decku.",
+        "KOLOR TRASY = predkosc: fiolet wolno ... czerwony",
+        " szybko (skala na dole mapy). S = start, M = meta,",
+        " romb = punkt z nazwa z pliku KML.",
+        "ODTWARZANIE: ENTER pauza  Y wolniej  U szybciej",
+        " A/D (kulka lewo/prawo) 1 min wstecz/dalej  P obrot",
+        " Z/X (kulka gora/dol) zoom; postoje > 1 min skraca.",
+        "PANEL WWW: Pliki -> Trasy i KML: podglad na mapie",
+        " T-Decka, wszystkie dane, obraz PNG, KML z/do T-Decka.",
+    };
+
+    const char* const T_NAV[] = {              // 29.11
+        "NAWIGACJA 2D: mapa za mna (V na mapie) albo za",
+        " odtwarzana trasa (TRASY -> O). U gory: predkosc,",
+        " godzina, kurs, wysokosc; na dole dystans i czas.",
+        "P = POLNOC U GORY albo ADAPTACYJNA: mapa obraca sie",
+        " za kierunkiem jazdy (od 5 km/h, plynnie), na",
+        " postoju zostaje ostatni kierunek. Kompas w rogu:",
+        " czerwony grot = polnoc. Napisy zostaja poziomo.",
+        "Z/X albo kulka gora/dol = zoom.  Q = wyjscie.",
+        "PO TRASIE (TRASY -> V): kolorowa trasa, na dole ile",
+        " zostalo do konca i jak daleko jestem od trasy.",
+        "ODTWARZANIE: znacznik jedzie po trasie w rytmie",
+        " zapisanego czasu: ENTER pauza, Y/U wolniej/szybciej",
+        " (x1..x200), A/D 1 min wstecz/dalej. Godzina, data i",
+        " predkosc u gory = z punktu trasy. Przejechana czesc",
+        " w kolorach predkosci, reszta przygaszona.",
+        "Moj slad GPS (limonka) w nawigacji na zywo.",
+    };
+
+    const char* const T_APRS2[] = {            // 21.11
+        "APRS 2m: odbior AX.25 (AFSK 1200) - osobno od LoRa.",
+        "Zrodla: odbiornik T-Decka (F czest., C wlasna) albo",
+        " mikrofon (R): glosnik radia 2 m przy T-Decku.",
+        "144,800 na SX1262 to eksperyment (uklad od 150 MHz,",
+        " antena 433) - slabe stacje moga nie dochodzic.",
+        "Tylko odbior - T-Deck nigdy nie nadaje na 2 m.",
+        "L stacje: znak > digi (przez ktore przyszla), odl.,",
+        " kierunek, wiek (zielony = bezposr., zolty = digi,",
+        " turkus = z satelity / w tle za SSTV). O sortuj.",
+        "P pakiety (surowe TNC2), T wiadomosci (* = nowa do",
+        " znaku T-Decka, sygnal + napis), ENTER = calosc.",
+        "M mapa stacji 2 m (romby), ENTER = szczegoly",
+        " wybranej (B/N wybor), Z/X zoom.",
+        "Szczegoly stacji: pozycja, odleglosc, komentarz,",
+        " sciezka digi, ostatnie pakiety; B/N kolejna.",
+        "V widok, H/J glosnik, A/D SQL (A wyzej), K czysc, Q.",
+        "Dane zostaja po wylaczeniu (300 stacji, 60 wiad.).",
+        "Dekoder: 5 wariantow pochylenia, CRC, bez powtorzen.",
+        "Symbole: aprs.fi (github.com/hessu/aprs-symbols).",
     };
 
     struct Def { const char* title; const char* const* lines; uint8_t n; };
 
     const Def PAGES[] = {
-        {"EKRAN GLOWNY - INFO", T_MAIN, sizeof(T_MAIN) / sizeof(T_MAIN[0])},
+        {"EKRAN GLOWNY - INFO 1/2", T_MAIN, sizeof(T_MAIN) / sizeof(T_MAIN[0])},
         {"MAPA - INFO", T_MAP, sizeof(T_MAP) / sizeof(T_MAP[0])},
         {"WIDMO - INFO", T_WIDMO, sizeof(T_WIDMO) / sizeof(T_WIDMO[0])},
         {"POCSAG - INFO", T_POCSAG, sizeof(T_POCSAG) / sizeof(T_POCSAG[0])},
@@ -229,7 +362,21 @@ namespace INFO_Screen {
         {"ANALIZATOR BT - INFO", T_BT, sizeof(T_BT) / sizeof(T_BT[0])},
         {"DEKODER ISM - INFO", T_ISM, sizeof(T_ISM) / sizeof(T_ISM[0])},
         {"SSTV - INFO", T_SSTV, sizeof(T_SSTV) / sizeof(T_SSTV[0])},
+        {"MESH - INFO", T_MESH, sizeof(T_MESH) / sizeof(T_MESH[0])},
+        {"SATELITY - INFO", T_SAT, sizeof(T_SAT) / sizeof(T_SAT[0])},
+        {"EKRAN GLOWNY - INFO 2/2", T_MAIN2, sizeof(T_MAIN2) / sizeof(T_MAIN2[0])},   // INFO_MAIN2 (na koncu enum)
+        {"APRS 2m - INFO", T_APRS2, sizeof(T_APRS2) / sizeof(T_APRS2[0])},            // INFO_APRS2
+        {"TRASY - INFO", T_TRASY, sizeof(T_TRASY) / sizeof(T_TRASY[0])},              // INFO_TRASY (29.11)
+        {"NAWIGACJA - INFO", T_NAV, sizeof(T_NAV) / sizeof(T_NAV[0])},                 // INFO_NAV (29.11)
     };
+
+    bool page(Page p, const char*& title, const char* const*& lines, uint8_t& n) {
+        if ((size_t)p >= sizeof(PAGES) / sizeof(PAGES[0])) return false;
+        title = PAGES[p].title;
+        lines = PAGES[p].lines;
+        n     = PAGES[p].n;
+        return true;
+    }
 
     void show(Page p, bool push) {
         const Def& d = PAGES[p];
@@ -242,6 +389,21 @@ namespace INFO_Screen {
         g.print(d.title);
         TFTCANVAS_Utils::fontSmall();
         int y = 24;
+        #ifdef HAS_WEBAPP
+            if (p == INFO_MAIN) {               // 22.11 (uzytkownik): adres IP pod klawiszem I
+                const String lan = WEBAPP_Utils::lanIP();
+                g.setTextColor(WEBAPP_Utils::active() ? 0x07E0 : 0xFFE0);
+                g.setCursor(4, y);
+                g.print(WEBAPP_Utils::active() ? "WiFi/WWW wl.: " + WEBAPP_Utils::ssid() + " -> 192.168.4.1"
+                                               : String("WiFi/WWW wyl. - Konfiguracja > WiFi / WWW albo 3x kulka"));
+                y += 10;
+                if (lan.length()) {
+                    g.setCursor(4, y);
+                    g.print("siec domowa " + WEBAPP_Utils::homeSsid() + " -> http://" + lan);
+                    y += 10;
+                }
+            }
+        #endif
         for (uint8_t i = 0; i < d.n && y < 218; i++, y += 10) {
             const char* s = d.lines[i];
             g.setTextColor(s[0] == ' ' ? 0xBDF7 : 0xFFFF);      // wiersz z wcieciem = ciag dalszy (jasnoszary)
@@ -251,7 +413,8 @@ namespace INFO_Screen {
         g.fillRect(0, 226, 320, 14, 0x2104);
         g.setTextColor(0xBDF7);
         g.setCursor(3, 229);
-        g.print("dowolny klawisz / kulka / stukniecie zamyka");
+        g.print(p == INFO_MAIN ? "D / kulka w prawo / stukniecie = str. 2  Q zamyka"
+                               : "dowolny klawisz / kulka / stukniecie zamyka");
         if (push) TFTCANVAS_Utils::push();
     }
 

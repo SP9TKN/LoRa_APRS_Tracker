@@ -16,6 +16,8 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
+#include <WiFi.h>                   // 21.11: WiFi.getMode() - analizator nie wchodzi, gdy Satelity pobieraja TLE
 #include <APRSPacketLib.h>
 #include <vector>
 #include <TinyGPS++.h>
@@ -23,6 +25,7 @@
 #include <Wire.h>
 #include <SPIFFS.h>
 #include "keyboard_utils.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
 #include "winlink_utils.h"
 #include "station_utils.h"
 #include "configuration.h"
@@ -32,19 +35,45 @@
 #include "menu_utils.h"
 #include "msg_utils.h"
 #include "lora_utils.h"
+#include "joystick_utils.h"             // 29.11: Konfiguracja -> Kulka (zawsze / tylko pisanie)
 #include "notification_utils.h"
 #include "display.h"
 #include "utils.h"
 #ifdef HAS_GAME
     #include "game_utils.h"                 // 20.11: Dodatki -> Wyscigi
 #endif
+#ifdef HAS_STNC
+    #include "stnc_utils.h"                 // 23.11: modem STNC
+#endif
+#ifdef HAS_NPR
+    #include "npr_utils.h"                  // 24.11: NPR
+#endif
+#ifdef HAS_MESH
+    #include "mesh_utils.h"                 // 20.11: Dodatki -> Mesh (Meshtastic + MeshCore)
+#endif
+#ifdef HAS_SAT
+    #include "sat_utils.h"                  // 21.11: Dodatki -> Satelity
+#endif
 #ifdef HAS_GPSINFO
     #include "gpsinfo_utils.h"
 #endif
 #ifdef HAS_WIFIBT
     #include "wifibt_utils.h"
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"
 #endif
-#if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME)
+#endif
+#if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME) && defined(HAS_MESH) && defined(HAS_SAT)
+    #if defined(HAS_APRS2) && defined(HAS_RADIO2M)
+    #define EXTRAS_LAST 79                      // 21.11: + Radio 2m (79)
+    #elif defined(HAS_APRS2)
+    #define EXTRAS_LAST 78                      // 21.11: + APRS 2m (78)
+    #else
+    #define EXTRAS_LAST 77                      // 21.11: + Satelity (77)
+    #endif
+#elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME) && defined(HAS_MESH)
+    #define EXTRAS_LAST 76                      // 20.11: + Mesh (76)
+#elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME)
     #define EXTRAS_LAST 75                      // 20.11: + Wyscigi (75)
 #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
     #define EXTRAS_LAST 74                      // 18.11: + Radio70 (73), SSTV (74)
@@ -59,12 +88,24 @@
 #else
     #define EXTRAS_LAST 64
 #endif
+#if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
+    #define MSG_LAST 14                         // 20.11: Wiadomosci -> Oznacz przeczytane (piata pozycja, T-Deck)
+#else
+    #define MSG_LAST 13
+#endif
 #ifdef HAS_TOUCHSCREEN                          // po board_pinout.h (tam HAS_TOUCHSCREEN)
     #include "touch_utils.h"
     #define CFG_OWN  29                         // 14.11: Konfiguracja -> Moje ramki (echo przez digi)
     #define CFG_LAST 29                         // 14.11: Konfiguracja + Dotyk + Moje ramki
     #define CFG_TIME 2900                       // 15.11: Konfiguracja -> Czas (11. pozycja, za 29; 30 = menu 3);
                                                 // podmenu 29000 = UTC, 29001 = PL
+    #ifdef HAS_WEBAPP
+        #define CFG_WWW 2901                    // 22.11 (uzytkownik): Konfiguracja -> WiFi / strona WWW (12. pozycja)
+        #define CFG_MOC 2902                    // 29.11 (uzytkownik): Konfiguracja -> Moc LoRa (13. pozycja);
+                                                // podmenu 29020..29024 = LoRa_Utils::MOC_POZIOMY
+        #define CFG_KUL 2903                    // 29.11 (uzytkownik): Konfiguracja -> Kulka (14. pozycja);
+                                                // podmenu 29030 = zawsze, 29031 = tylko pisanie
+    #endif
 #else
     #define CFG_LAST 27
 #endif
@@ -115,6 +156,8 @@ extern bool             sendUpdate;
 extern int              menuDisplay;
 extern uint32_t         menuTime;
 extern uint32_t         popupUntilMs;
+extern uint8_t          wwwNoteKind;            // 23.11: okienko stanu WiFi (menu_utils)
+extern uint32_t         wwwNoteDoneMs;
 extern uint8_t          myBeaconsIndex;
 extern int              myBeaconsSize;
 extern uint8_t          loraIndex;
@@ -215,6 +258,26 @@ namespace KEYBOARD_Utils {
             if (menuDisplay == MENU_MAPA) { menuDisplay = MAIN_MENU_LAST; return; }
             if (menuDisplay == 1) { menuDisplay = MENU_MAPA; return; }
         #endif
+        #ifdef CFG_KUL                              // 29.11: Kulka = ostatnia pozycja (za Moc LoRa) i jej podmenu
+            if (menuDisplay == 20) { menuDisplay = CFG_KUL; return; }
+            if (menuDisplay == CFG_KUL) { menuDisplay = CFG_MOC; return; }
+            if (menuDisplay == CFG_KUL * 10 || menuDisplay == CFG_KUL * 10 + 1) {
+                menuDisplay = menuDisplay == CFG_KUL * 10 ? CFG_KUL * 10 + 1 : CFG_KUL * 10;
+                return;
+            }
+        #endif
+        #ifdef CFG_MOC                              // 29.11: Moc LoRa = ostatnia pozycja (za WiFi) i jej podmenu
+            if (menuDisplay == 20) { menuDisplay = CFG_MOC; return; }
+            if (menuDisplay == CFG_MOC) { menuDisplay = CFG_WWW; return; }
+            if (menuDisplay >= CFG_MOC * 10 && menuDisplay < CFG_MOC * 10 + LoRa_Utils::MOC_POZIOMOW) {
+                menuDisplay = menuDisplay == CFG_MOC * 10 ? CFG_MOC * 10 + LoRa_Utils::MOC_POZIOMOW - 1 : menuDisplay - 1;
+                return;
+            }
+        #endif
+        #ifdef CFG_WWW                              // 22.11: WiFi / strona WWW = ostatnia pozycja (za Czasem)
+            if (menuDisplay == 20) { menuDisplay = CFG_WWW; return; }
+            if (menuDisplay == CFG_WWW) { menuDisplay = CFG_TIME; return; }
+        #endif
         #ifdef CFG_TIME                             // 15.11: Czas = ostatnia pozycja Konfiguracji (za CFG_LAST)
             if (menuDisplay == 20) { menuDisplay = CFG_TIME; return; }
             if (menuDisplay == CFG_TIME) { menuDisplay = CFG_LAST; return; }
@@ -226,9 +289,9 @@ namespace KEYBOARD_Utils {
         if (menuDisplay >= 1 && menuDisplay <= MAIN_MENU_LAST) {
             menuDisplay--;
             if (menuDisplay < 1) menuDisplay = MAIN_MENU_LAST;
-        } else if (menuDisplay >= 10 && menuDisplay <= 13) {
+        } else if (menuDisplay >= 10 && menuDisplay <= MSG_LAST) {
             menuDisplay--;
-            if (menuDisplay < 10) menuDisplay = 13;
+            if (menuDisplay < 10) menuDisplay = MSG_LAST;
         } else if (menuDisplay >= 130 && menuDisplay <= 133) {
             menuDisplay--;
             if (menuDisplay < 130) menuDisplay = 133;
@@ -301,11 +364,31 @@ namespace KEYBOARD_Utils {
 
     void downArrow() {
         if (flashlightKeyOff()) return;
-        if (menuDisplay == 9200) {                  // INFO ekranu glownego: klik kulki zamyka
+        if (menuDisplay == 9200 || menuDisplay == 9201) {   // INFO ekranu glownego: klik kulki zamyka
             menuDisplay = 0;
             return;
         }
         refreshDisplayTime = 0;
+        #ifdef CFG_KUL                              // 29.11: za Moc LoRa Kulka, potem od poczatku; podmenu
+            if (menuDisplay == CFG_MOC) { menuDisplay = CFG_KUL; return; }
+            if (menuDisplay == CFG_KUL) { menuDisplay = 20; return; }
+            if (menuDisplay == CFG_KUL * 10 || menuDisplay == CFG_KUL * 10 + 1) {
+                menuDisplay = menuDisplay == CFG_KUL * 10 ? CFG_KUL * 10 + 1 : CFG_KUL * 10;
+                return;
+            }
+        #endif
+        #ifdef CFG_MOC                              // 29.11: za WiFi Moc LoRa, potem od poczatku; podmenu poziomow
+            if (menuDisplay == CFG_WWW) { menuDisplay = CFG_MOC; return; }
+            if (menuDisplay == CFG_MOC) { menuDisplay = 20; return; }
+            if (menuDisplay >= CFG_MOC * 10 && menuDisplay < CFG_MOC * 10 + LoRa_Utils::MOC_POZIOMOW) {
+                menuDisplay = menuDisplay == CFG_MOC * 10 + LoRa_Utils::MOC_POZIOMOW - 1 ? CFG_MOC * 10 : menuDisplay + 1;
+                return;
+            }
+        #endif
+        #ifdef CFG_WWW                              // 22.11: za Czasem WiFi / strona WWW, potem od poczatku
+            if (menuDisplay == CFG_TIME) { menuDisplay = CFG_WWW; return; }
+            if (menuDisplay == CFG_WWW) { menuDisplay = 20; return; }
+        #endif
         #ifdef CFG_TIME                             // 15.11: Konfiguracja -> Czas (za CFG_LAST) i jej podmenu
             if (menuDisplay == CFG_LAST) { menuDisplay = CFG_TIME; return; }
             if (menuDisplay == CFG_TIME) { menuDisplay = 20; return; }
@@ -332,9 +415,9 @@ namespace KEYBOARD_Utils {
             menuDisplay++;
             if (menuDisplay > MAIN_MENU_LAST) menuDisplay = 1;
         }
-        else if (menuDisplay >= 10 && menuDisplay <= 13) {
+        else if (menuDisplay >= 10 && menuDisplay <= MSG_LAST) {
             menuDisplay++;
-            if (menuDisplay > 13) menuDisplay = 10;
+            if (menuDisplay > MSG_LAST) menuDisplay = 10;
         } else if (menuDisplay >= 130 && menuDisplay <= 133) {
             menuDisplay++;
             if (menuDisplay > 133) menuDisplay = 130;
@@ -438,6 +521,17 @@ namespace KEYBOARD_Utils {
             menuDisplay = 240;
             return;
         }
+        #ifdef CFG_KUL
+            if (menuDisplay == CFG_KUL) { menuDisplay = 2; return; }                // 29.11: z pozycji Kulka do menu
+            if (menuDisplay == CFG_KUL * 10 || menuDisplay == CFG_KUL * 10 + 1) { menuDisplay = CFG_KUL; return; }
+        #endif
+        #ifdef CFG_MOC
+            if (menuDisplay == CFG_MOC) { menuDisplay = 2; return; }                // 29.11: z pozycji Moc LoRa do menu
+            if (menuDisplay >= CFG_MOC * 10 && menuDisplay < CFG_MOC * 10 + LoRa_Utils::MOC_POZIOMOW) { menuDisplay = CFG_MOC; return; }
+        #endif
+        #ifdef CFG_WWW
+            if (menuDisplay == CFG_WWW) { menuDisplay = 2; return; }                // 22.11: z pozycji WiFi do menu
+        #endif
         #ifdef CFG_TIME
             if (menuDisplay == CFG_TIME) { menuDisplay = 2; return; }               // 15.11: z pozycji Czas do menu
             if (menuDisplay == CFG_TIME * 10 || menuDisplay == CFG_TIME * 10 + 1) { menuDisplay = CFG_TIME; return; }
@@ -456,7 +550,7 @@ namespace KEYBOARD_Utils {
         } else if (menuDisplay == 1300 ||  menuDisplay == 1310) {
             messageText = "";
             menuDisplay = menuDisplay/10;
-        } else if ((menuDisplay>=10 && menuDisplay<=13) || (menuDisplay>=20 && menuDisplay<=29) || (menuDisplay == 120) || (menuDisplay>=130 && menuDisplay<=133) || (menuDisplay>=50 && menuDisplay<=53) || (menuDisplay>=200 && menuDisplay<=290) || (menuDisplay>=2210 && menuDisplay<=2212) || (menuDisplay>=2220 && menuDisplay<=2223) || (menuDisplay>=2230 && menuDisplay<=2234) || (menuDisplay>=60 && menuDisplay<=EXTRAS_LAST) || (menuDisplay>=30 && menuDisplay<=33) || (menuDisplay>=40 && menuDisplay<=41) || (menuDisplay>=400 && menuDisplay<=410)) {
+        } else if ((menuDisplay>=10 && menuDisplay<=MSG_LAST) || (menuDisplay>=20 && menuDisplay<=29) || (menuDisplay == 120) || (menuDisplay>=130 && menuDisplay<=133) || (menuDisplay>=50 && menuDisplay<=53) || (menuDisplay>=200 && menuDisplay<=290) || (menuDisplay>=2210 && menuDisplay<=2212) || (menuDisplay>=2220 && menuDisplay<=2223) || (menuDisplay>=2230 && menuDisplay<=2234) || (menuDisplay>=60 && menuDisplay<=EXTRAS_LAST) || (menuDisplay>=30 && menuDisplay<=33) || (menuDisplay>=40 && menuDisplay<=41) || (menuDisplay>=400 && menuDisplay<=410)) {
             menuDisplay = int(menuDisplay/10);
         } else if (menuDisplay == 5000 || menuDisplay == 5010 || menuDisplay == 5020 || menuDisplay == 5030 || menuDisplay == 5040 || menuDisplay == 5050 || menuDisplay == 5060 || menuDisplay == 5070 || menuDisplay == 5080) {
             menuDisplay = 5;
@@ -549,6 +643,37 @@ namespace KEYBOARD_Utils {
         } else if (menuDisplay == CFG_OWN) {        // 14.11: Moje ramki WL/WYL (bez podmenu)
             MSG_Utils::setOwnShown(!MSG_Utils::ownShown());
         #endif
+        #ifdef CFG_WWW
+        } else if (menuDisplay == CFG_WWW) {        // 22.11 (uzytkownik): WiFi / strona WWW wl./wyl. - jak 3x kulka -> KONFIG
+            WEBAPP_Utils::menuToggle();             // 23.11: start w tle - bez lagu; okienko stanu na zywo (menu_utils)
+            wwwNoteKind   = 1;
+            wwwNoteDoneMs = 0;
+            displayTime = millis();
+        #endif
+        #ifdef CFG_MOC
+        } else if (menuDisplay == CFG_MOC) {        // 29.11 (uzytkownik): Moc LoRa -> podmenu poziomow, kursor na obecnej
+            menuDisplay = CFG_MOC * 10 + LoRa_Utils::mocIndeks(Config.loraTypes[loraIndex].power);
+        } else if (menuDisplay >= CFG_MOC * 10 && menuDisplay < CFG_MOC * 10 + LoRa_Utils::MOC_POZIOMOW) {
+            const int p = LoRa_Utils::MOC_POZIOMY[menuDisplay - CFG_MOC * 10];
+            Config.loraTypes[loraIndex].power = p;  // osobno dla typu LoRa (EU / PL / UK / US) - jak strona konfiguracji
+            LoRa_Utils::applyPower(p);              // od razu, bez restartu
+            Config.writeFile();
+            displayShow(" MOC LORA", "", "  MOC -> " + String(p) + " dBm", 1000);
+            #ifdef HAS_JOYSTICK
+                menuDisplay = CFG_MOC;
+            #endif
+        #endif
+        #ifdef CFG_KUL
+        } else if (menuDisplay == CFG_KUL) {        // 29.11 (uzytkownik): Kulka -> podmenu, kursor na obecnym
+            menuDisplay = JOYSTICK_Utils::typingOnly() ? CFG_KUL * 10 + 1 : CFG_KUL * 10;
+        } else if (menuDisplay == CFG_KUL * 10 || menuDisplay == CFG_KUL * 10 + 1) {
+            const bool on = menuDisplay == CFG_KUL * 10 + 1;
+            JOYSTICK_Utils::setTypingOnly(on);      // NVS "kulka" - od razu, bez restartu
+            displayShow(" KULKA", "", on ? "  TYLKO PISANIE" : "  ZAWSZE", 1000);
+            #ifdef HAS_JOYSTICK
+                menuDisplay = CFG_KUL;
+            #endif
+        #endif
         #ifdef CFG_TIME
         } else if (menuDisplay == CFG_TIME) {       // 15.11: Czas -> podmenu UTC / PL, kursor na obecnym
             menuDisplay = Utils::timePL() ? CFG_TIME * 10 + 1 : CFG_TIME * 10;
@@ -566,8 +691,17 @@ namespace KEYBOARD_Utils {
                     menuDisplay = 10;
                 #endif
             } else {
+                messagesIterator = MSG_Utils::firstUnreadAPRS();   // 20.11: od pierwszej nieprzeczytanej
+                if (messagesIterator >= (int)loadedAPRSMessages.size()) messagesIterator = 0;
                 menuDisplay = 100;
             }
+        #if MSG_LAST == 14
+        } else if (menuDisplay == 14) {             // 20.11: Oznacz przeczytane
+            const int u = MSG_Utils::getUnreadAPRS();
+            MSG_Utils::markAllReadAPRS();
+            displayShow("   INFO", "", u > 0 ? "OZNACZONE PRZECZYT." : "BRAK NOWYCH WIAD.", 1500);
+            if (Config.notification.ledMessage) messageLed = false;
+        #endif
         } else if (menuDisplay == 120) {
             MSG_Utils::deleteFile(0);
             displayShow("   INFO", "", "WIADOMOSCI USUNIETE!", 2000);
@@ -826,7 +960,15 @@ namespace KEYBOARD_Utils {
         #endif
         #ifdef HAS_WIFIBT
         else if (menuDisplay == 66 || menuDisplay == 67) {
-            WIFIBT_Utils::enter(menuDisplay == 66 ? WIFIBT_Utils::WIFI : WIFIBT_Utils::BT);    // 15.11: analizator
+            if (menuDisplay == 66 && WiFi.getMode() != WIFI_OFF) {    // 21.11: WiFi zajete (Satelity pobieraja TLE w tle)
+                #ifdef HAS_WEBAPP
+                    if (WEBAPP_Utils::active()) displayShow("   INFO", "", "  WiFi ZAJETE", "(strona WWW -", " 3x kulka wylacza)", "", 2000);
+                    else
+                #endif
+                displayShow("   INFO", "", "  WiFi ZAJETE", "(pobieranie TLE)", "", "", 1500);
+            } else {
+                WIFIBT_Utils::enter(menuDisplay == 66 ? WIFIBT_Utils::WIFI : WIFIBT_Utils::BT);    // 15.11: analizator
+            }
         }
         #endif
         #if defined(HAS_ISM) && defined(HAS_SPECTRUM)
@@ -870,6 +1012,26 @@ namespace KEYBOARD_Utils {
             GAME_Utils::enter();
         }
         #endif
+        #ifdef HAS_MESH
+        else if (menuDisplay == 76) {               // 20.11: Dodatki -> Mesh (Meshtastic + MeshCore)
+            MESH_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_SAT
+        else if (menuDisplay == 77) {               // 21.11: Dodatki -> Satelity
+            SAT_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_APRS2
+        else if (menuDisplay == 78) {               // 21.11: Dodatki -> APRS 2m
+            APRS2_Utils::enter();
+        }
+        #endif
+        #ifdef HAS_RADIO2M
+        else if (menuDisplay == 79) {               // 21.11: Dodatki -> Radio 2m
+            RADIO70_Utils::enter2m();
+        }
+        #endif
         #endif
 
         else if (menuDisplay == 9000) {
@@ -880,10 +1042,18 @@ namespace KEYBOARD_Utils {
             #endif
             POWER_Utils::shutdown();
         } else if (menuDisplay == 9001) {
-            displayShow("", "", "  START WiFi AP", 2000);
-            Config.wifiAP.active = true;
-            Config.writeFile();
-            ESP.restart();
+            #ifdef HAS_WEBAPP                   // 22.11 (uzytkownik): strona WWW w tle - bez restartu, tracker pracuje dalej
+                WEBAPP_Utils::menuToggle();         // 23.11: start w tle - bez lagu; okienko stanu na zywo (menu_utils)
+                wwwNoteKind   = 2;
+                wwwNoteDoneMs = 0;
+                menuDisplay = 0;
+                displayTime = millis();
+            #else
+                displayShow("", "", "  START WiFi AP", 2000);
+                Config.wifiAP.active = true;
+                Config.writeFile();
+                ESP.restart();
+            #endif
         }
     }
 
@@ -946,21 +1116,46 @@ namespace KEYBOARD_Utils {
         refreshDisplayTime = 0;
         menuTime = millis();
         popupUntilMs = 0;                       // 14.11: klawisz zamyka okienko odebranej wiadomosci
+        wwwNoteKind  = 0;                       // 23.11: i okienko stanu WiFi
         /*  181 -> up / 182 -> down / 180 <- back / 183 -> forward / 8 Delete / 13 Enter / 32 Space  / 27 Esc */
         if (!displayState) {
             displayToggle(true);
             displayTime = millis();
             displayState = true;
         }
+        #ifdef HAS_NPR
+            if (NPR_Utils::isActive()) {                // 24.11: NPR - Q / ESC wyjscie (ekran stoi)
+                NPR_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_STNC
+            if (STNC_Utils::isActive()) {               // 23.11: modem STNC - wlasne klawisze (Q wyjscie, B ID, R rozlacz)
+                STNC_Utils::processKey(key);
+                return;
+            }
+        #endif
         #ifdef HAS_GAME
             if (GAME_Utils::isActive()) {               // 20.11: Wyscigi - wlasne klawisze
                 GAME_Utils::processKey(key);
                 return;
             }
         #endif
+        #ifdef HAS_MESH
+            if (MESH_Utils::isActive()) {               // 20.11: Mesh - wlasne klawisze (mapa wezlow tez przez MESH)
+                MESH_Utils::processKey(key);
+                return;
+            }
+        #endif
         #ifdef HAS_RADIO70
             if (RADIO70_Utils::isActive()) {            // 17.11: Radio70 - wlasne klawisze (spacja = nadawanie)
                 RADIO70_Utils::processKey(key);
+                return;
+            }
+        #endif
+        #ifdef HAS_APRS2
+            if (APRS2_Utils::isActive()) {              // 21.11: APRS 2m - wlasne klawisze
+                APRS2_Utils::processKey(key);
                 return;
             }
         #endif
@@ -1001,12 +1196,22 @@ namespace KEYBOARD_Utils {
                     return;
                 }
             #endif
+            #ifdef HAS_SAT
+                if (SAT_Utils::isActive()) {            // 21.11: Satelity (tez ich mapa ze sladem) - wlasne klawisze
+                    SAT_Utils::processKey(key);
+                    return;
+                }
+            #endif
             if (MAP_Utils::isActive()) {                // ekran MAPA: wlasne klawisze (tracker pracuje dalej)
                 MAP_Utils::processKey(key);
                 return;
             }
             if (menuDisplay == 0 && (key == 'm' || key == 'M')) {     // M jak MAPA (14.11)
                 MAP_Utils::enter();
+                return;
+            }
+            if (menuDisplay == 0 && (key == 'n' || key == 'N')) {     // 21.11 (uzytkownik): N = lista stacji LoRa APRS
+                MAP_Utils::listEnter();
                 return;
             }
         #endif
@@ -1016,8 +1221,10 @@ namespace KEYBOARD_Utils {
                 return;
             }
         #endif
-        if (menuDisplay == 9200) {                  // 14.11: INFO ekranu glownego - dowolny klawisz zamyka
-            menuDisplay = 0;
+        if (menuDisplay == 9200 || menuDisplay == 9201) {   // INFO ekranu glownego: 21.11 dwie strony
+            const bool next = menuDisplay == 9200 && (key == 'd' || key == 'D' || key == 'i' || key == 'I' || key == 13 ||
+                                                      key == ' ' || key == (char)183);
+            menuDisplay = next ? 9201 : 0;          // strona 1: D / I / ENTER / spacja = strona 2; reszta zamyka
             return;
         }
         if (menuDisplay == 0 && (key == 'i' || key == 'I')) {     // 14.11: I = INFO (objasnienia)
@@ -1072,6 +1279,30 @@ namespace KEYBOARD_Utils {
         #ifdef HAS_GAME
             if (menuDisplay == 0 && (key == 'j' || key == 'J')) {     // 20.11: J = Wyscigi (jazda)
                 GAME_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_MESH
+            if (menuDisplay == 0 && (key == 'e' || key == 'E')) {     // 20.11: E = Mesh (Meshtastic + MeshCore)
+                MESH_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_APRS2
+            if (menuDisplay == 0 && (key == 'a' || key == 'A')) {     // 21.11: A = APRS 2m (dekoder AX.25)
+                APRS2_Utils::enter();
+                return;
+            }
+        #endif
+        #ifdef HAS_RADIO2M
+            if (menuDisplay == 0 && (key == 'u' || key == 'U')) {     // 21.11: U = Radio 2m (odbior FM, bez nadawania)
+                RADIO70_Utils::enter2m();
+                return;
+            }
+        #endif
+        #ifdef HAS_SAT
+            if (menuDisplay == 0 && (key == 'z' || key == 'Z')) {     // 21.11: Z = Satelity (A wolne: dekoder APRS 2 m)
+                SAT_Utils::enter();
                 return;
             }
         #endif
@@ -1450,13 +1681,11 @@ namespace KEYBOARD_Utils {
     }
 
     static void saveKeyboardLight() {
-        File f = SPIFFS.open("/kbdLight.txt", "w");
-        if (f) {
-            f.println(kbdLightLevel);
-            f.println(kbdTimerIdx);
-            f.println(kbdLastLevel);
-            f.close();
-        }
+        MemOut f;                                   // 23.11: zapis z kontrola
+        f.println(kbdLightLevel);
+        f.println(kbdTimerIdx);
+        f.println(kbdLastLevel);
+        f.saveAtomic(SPIFFS, "/kbdLight.txt");
     }
 
     uint8_t keyboardLightLevel() {

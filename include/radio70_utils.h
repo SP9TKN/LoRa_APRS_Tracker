@@ -16,6 +16,7 @@
 namespace RADIO70_Utils {
 
     bool isActive();
+    bool textEntry();                   // 29.11: wpisywanie MHz
     void enter();
     void exit();
     void loop();                                // petla glowna w trybie Radio70
@@ -25,16 +26,22 @@ namespace RADIO70_Utils {
 
     // 18.11: silnik radia dla SSTV (bez ekranu i klawiszy Radio70). src 0 = odbiornik FM, 1 = mikrofon T-Decka.
     bool extBegin(uint32_t hz, uint8_t w, int8_t pwr, uint8_t volume, uint8_t src);
+    uint8_t userVol();                          // 21.11: glosnosc Radio70 (0-10) - wspolna z APRS 2m
+    void enter2m();                             // 21.11: Radio 2m - ten sam odbiornik, 144-148 MHz, BEZ nadawania
+    bool is2m();
+    void setUserVol(uint8_t v);                 // ustaw i zapisz (tez w trybie ext: po wyjsciu Radio70 ma te sama)
     void extEnd();
     bool extActive();
     uint8_t extSource();
     void extTune(uint32_t hz, uint8_t w);       // w: indeks szerokosci jak w Radio70 (1 = 12,5 kHz, 2 = 25 kHz)
+    void extTuneDoppler(uint32_t hz);           // 21.11: krok Dopplera satelity (bez zerowania toru odbioru)
     void extSetVol(uint8_t v);                  // glosnik (odsluch odbioru) 0-10
     void extSetPwr(int8_t p);                   // moc nadawania -9..22 dBm
     float extRssi();
     bool extSignal();
     bool extSqOpen();                           // blokada szumow otwarta (glosnik / dekoder dostaja fonie)
     void extSetSql(int16_t dbm);                // prog blokady -130 (otwarta) .. -40 dBm
+    void extTapNoSql(bool on);                  // 21.11: odczep (dekoder) bez blokady - SQL tylko dla glosnika
     uint32_t extOverruns();                     // probki odczepu zgubione (petla glowna nie nadazala)
     int  extRead(int16_t* out, int maxN);       // fonia 16 kHz (odbiornik albo mikrofon)
     bool extTx(float (*gen)(void*), void* ctx, uint32_t (*quiet)(void*));   // nadawanie: generator probek -1..1 (16 kHz),
@@ -57,6 +64,7 @@ namespace RADIO70_Utils {
     int  memCount();                            // 20.11: pamieci Radio70 (PMR 1-16 + M1-M20) - SSTV "M" przy MHz
     bool memEntry(int k, uint32_t& hz, uint8_t& w, String& name);   // false = pusta pozycja (name i tak wypelnione)
     void enterAt(uint32_t hz, uint8_t w);       // 20.11: Radio70 od razu na czestotliwosci (skaner WIDMO, klawisz R)
+    void enterSat(uint32_t hz, uint8_t w);      // 21.11: sluchanie satelity (Satelity, klawisz R) - Doppler z SAT_Utils
 
 }
 

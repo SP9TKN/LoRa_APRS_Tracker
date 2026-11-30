@@ -20,12 +20,16 @@
 #define BUTTON_UTILS_H_
 
 #include <Arduino.h>
+#include "board_pinout.h"
 
 
 namespace BUTTON_Utils {
 
     void longPress1();
     void doublePress1();
+    #ifdef HAS_WEBAPP
+        void webClick(uint8_t n);       // 22.11 strona WWW: 1 klik, 2 podwojny, 3 potrojny, 4 dlugi
+    #endif
 
     void loop();
     void setup();

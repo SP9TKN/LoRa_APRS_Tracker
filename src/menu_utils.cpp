@@ -20,10 +20,13 @@
 #include <TinyGPS++.h>
 #include <vector>
 #include "notification_utils.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
 #include "custom_characters.h"
 #include "station_utils.h"
 #include "keyboard_utils.h"
 #include "configuration.h"
+#include "lora_utils.h"              // 29.11: Konfiguracja -> Moc LoRa (poziomy)
+#include "joystick_utils.h"          // 29.11: Konfiguracja -> Kulka
 #include "battery_utils.h"
 #include "board_pinout.h"
 #include "power_utils.h"
@@ -47,6 +50,12 @@
 #else
     #define MENU5(x) lastLine
 #endif
+
+// 20.11: Wiadomosci -> "Czytaj (n)" albo "Czytaj (n, nowe k)"
+static String msgReadItem() {
+    const int u = MSG_Utils::getUnreadAPRS();
+    return "Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + (u > 0 ? ", nowe " + String(u) : String("")) + ")";
+}
 
 
 extern int                  menuDisplay;
@@ -96,6 +105,8 @@ extern bool                 gpsIsActive;
 String      freqChangeWarning;
 uint8_t     lowBatteryPercent       = 21;
 uint32_t    popupUntilMs            = 0;    // 14.11: okienko (np. odebrana wiadomosc) bez blokowania petli - ekran menu czeka
+uint8_t     wwwNoteKind             = 0;    // 23.11: okienko stanu WiFi po ENTER (1 = z Konfiguracji, 2 = z KONFIG 3x kulka)
+uint32_t    wwwNoteDoneMs           = 0;    //        od kiedy stan koncowy (okienko jeszcze 4 s; klawisz zamyka od razu)
 
 #if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
     String topHeader1   = "";
@@ -237,8 +248,50 @@ namespace MENU_Utils {
         return rows.size();
     }
 
+    #ifdef HAS_WEBAPP
+        // 23.11 (uzytkownik: "niech w menu po wlaczeniu od razu wyskakuje info ze laczy"): stan WiFi na zywo - lacze ->
+        // nazwa sieci i adres -> siec domowa (szukam / lacze / adres); 4 s po stanie koncowym znika, klawisz zamyka
+        bool wwwNoteShow() {
+            if (!wwwNoteKind) return false;
+            const uint32_t now = millis();
+            uint32_t resMs = 0;
+            const int8_t r  = WEBAPP_Utils::lastResult(&resMs);
+            const int    hs = WEBAPP_Utils::homeState();
+            const bool busy = WEBAPP_Utils::starting() ||
+                              (r == 1 && WEBAPP_Utils::active() && hs >= 0 && hs <= 2 && now - resMs < 25000);
+            if (busy) wwwNoteDoneMs = 0;
+            else if (!wwwNoteDoneMs) wwwNoteDoneMs = now;
+            if (wwwNoteDoneMs && now - wwwNoteDoneMs > 4000) {
+                wwwNoteKind = 0;
+                return false;
+            }
+            const String off = wwwNoteKind == 2 ? "3x kulka = wylacz" : "ENTER = wylacz";
+            if (WEBAPP_Utils::starting()) {
+                displayShow(" WiFi / WWW", "", "  Lacze WiFi ...", "", "", "", 0);
+            } else if (r == 1 && WEBAPP_Utils::active()) {
+                String home;
+                switch (hs) {
+                    case 3:  home = "dom: " + WEBAPP_Utils::lanIP(); break;
+                    case 2:  home = "dom: lacze ..."; break;
+                    case -1: home = "dom: brak w zasiegu"; break;
+                    case -2: home = "dom: blad polaczenia"; break;
+                    default: home = "dom: szukam sieci ..."; break;
+                }
+                displayShow(" STRONA WWW", "WiFi: " + WEBAPP_Utils::ssid(), "http://192.168.4.1", home, "", off, 0);
+            } else if (r == 2) {
+                displayShow("", "", "  STRONA WWW WYLACZONA", 0);
+            } else {
+                displayShow("", "", "  BLAD WiFi AP", 0);
+            }
+            return true;
+        }
+    #endif
+
     void showOnScreen() {
         if ((int32_t)(popupUntilMs - millis()) > 0) return;     // okienko jeszcze widoczne
+        #ifdef HAS_WEBAPP
+            if (wwwNoteShow()) return;          // 23.11: stan WiFi po ENTER
+        #endif
         String lastLine;
         uint32_t lastMenuTime = millis() - menuTime;
         #ifdef HAS_TOUCHSCREEN
@@ -407,10 +460,16 @@ namespace MENU_Utils {
 
 //////////
             case 10:    // 1.Messages ---> Messages Read
-                displayShow(" WIADOMOSCI>", "> Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Napisz", "  Usun", "  APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "> " + msgReadItem(), "  Napisz", "  Usun", "  APRSThursday", MENU5("  Oznacz przeczytane"));
                 break;
+            #if defined(TTGO_T_DECK_PLUS) || defined(TTGO_T_DECK_GPS)
+            case 14:    // 20.11 (uzytkownik): 1.Wiadomosci ---> Oznacz przeczytane (baner na ekranie glownym znika)
+                displayShow(" WIADOMOSCI>", "  " + msgReadItem(), "  Napisz", "  Usun", "  APRSThursday", "> Oznacz przeczytane");
+                break;
+            #endif
             case 100:   // 1.Messages ---> Messages Read ---> Display Received/Saved APRS Messages
                 {
+                    MSG_Utils::markReadAPRS(messagesIterator + 1);      // 20.11: wyswietlona = przeczytana
                     String msgSender    = loadedAPRSMessages[messagesIterator].substring(0, loadedAPRSMessages[messagesIterator].indexOf(","));
                     String msgText      = loadedAPRSMessages[messagesIterator].substring(loadedAPRSMessages[messagesIterator].indexOf(",") + 1);
 
@@ -426,7 +485,7 @@ namespace MENU_Utils {
                 }
                 break;
             case 11:    // 1.Messages ---> Messages Write
-                displayShow(" WIADOMOSCI>", "  Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "> Napisz", "  Usun", "  APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "  " + msgReadItem(), "> Napisz", "  Usun", "  APRSThursday", MENU5("  Oznacz przeczytane"));
                 break;
             case 110:   // 1.Messages ---> Messages Write ---> Write
                 if (keyDetected || keyboardConnected) {
@@ -479,13 +538,13 @@ namespace MENU_Utils {
                 }
                 break;
             case 12:    // 1.Messages ---> Messages Delete
-                displayShow(" WIADOMOSCI>", "  Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Napisz", "> Usun", "  APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "  " + msgReadItem(), "  Napisz", "> Usun", "  APRSThursday", MENU5("  Oznacz przeczytane"));
                 break;
             case 120:   // 1.Messages ---> Messages Delete ---> Delete: ALL
                 displayShow("USUN WIAD.", "", "  USUNAC WIAD. APRS?", "", "", " Potwierdz: dlugo/'>'");
                 break;
             case 13:    // 1.Messages ---> APRSThursday
-                displayShow(" WIADOMOSCI>", "  Czytaj (" + String(MSG_Utils::getNumAPRSMessages()) + ")", "  Napisz", "  Usun", "> APRSThursday", lastLine);
+                displayShow(" WIADOMOSCI>", "  " + msgReadItem(), "  Napisz", "  Usun", "> APRSThursday", MENU5("  Oznacz przeczytane"));
                 break;
             case 130:   // 1.Messages ---> APRSThursday ---> Delete: ALL
                 displayShow(" APRS Thu.", "> Zamelduj sie", "  Dolacz", "  Wypisz sie", "  Przedluz +12h", lastLine);
@@ -582,6 +641,11 @@ namespace MENU_Utils {
             case 27:
             case 28:
             case 29:
+            #ifdef HAS_WEBAPP
+            case 2901:                  // 22.11: + WiFi / strona WWW jako 12. pozycja
+            case 2902:                  // 29.11: + Moc LoRa jako 13. pozycja
+            case 2903:                  // 29.11: + Kulka jako 14. pozycja
+            #endif
             case 2900: {                // 15.11: + Czas (UTC / PL) jako 11. pozycja
                 auto item = [](int k) -> String {
                     switch (k) {
@@ -595,11 +659,23 @@ namespace MENU_Utils {
                         case 7:  return "Wylacz";
                         case 8:  return "Dotyk";
                         case 9:  return "Echo ramek     (" + checkProcessActive(MSG_Utils::ownShown()) + ")";
+                        #ifdef HAS_WEBAPP
+                        case 10: return "Czas           (" + String(Utils::tzName()) + ")";
+                        case 11: return String(WEBAPP_Utils::starting() ? "WiFi / WWW   (lacze)" :
+                                               WEBAPP_Utils::active() ? "WiFi / WWW     (wl.)" : "WiFi / WWW    (wyl.)");   // 20 znakow - bez zawijania
+                        case 12: return "Moc LoRa    (" + String(Config.loraTypes[loraIndex].power) + " dBm)";       // 29.11: 20 znakow
+                        default: return String(JOYSTICK_Utils::typingOnly() ? "Kulka  (tylko pis.)" : "Kulka       (zawsze)");
+                        #else
                         default: return "Czas           (" + String(Utils::tzName()) + ")";
+                        #endif
                     }
                 };
-                const int n = 11;
-                int cur = menuDisplay == 2900 ? 10 : menuDisplay - 20;
+                #ifdef HAS_WEBAPP
+                    const int n = 14;
+                #else
+                    const int n = 11;
+                #endif
+                int cur = menuDisplay == 2900 ? 10 : menuDisplay == 2901 ? 11 : menuDisplay == 2902 ? 12 : menuDisplay == 2903 ? 13 : menuDisplay - 20;
                 displayShow(" KONFIG>", "  " + item((cur + n - 1) % n), "> " + item(cur), "  " + item((cur + 1) % n),
                             "  " + item((cur + 2) % n), MENU5("  " + item((cur + 3) % n)));
                 break;
@@ -694,6 +770,32 @@ namespace MENU_Utils {
                             String(menuDisplay == 29000 ? "> " : "  ") + "UTC",
                             String(menuDisplay == 29001 ? "> " : "  ") + "PL (zima/lato auto)", "", lastLine);
                 break;
+            #ifdef HAS_WEBAPP
+            case 29020: // 29.11: 2.Configuration ---> Moc LoRa ---> poziomy (ENTER / kulka w prawo = wybierz, * = obecna)
+            case 29021:
+            case 29022:
+            case 29023:
+            case 29024: {
+                static const char* mw[LoRa_Utils::MOC_POZIOMOW] = {"10 mW", "25 mW", "50 mW", "100 mW", "160 mW"};
+                String o[LoRa_Utils::MOC_POZIOMOW];
+                for (int i = 0; i < LoRa_Utils::MOC_POZIOMOW; i++) {
+                    const int p = LoRa_Utils::MOC_POZIOMY[i];
+                    o[i] = String(menuDisplay - 29020 == i ? "> " : "  ") + String(p) + " dBm (" + mw[i] + ")" +
+                           (p == Config.loraTypes[loraIndex].power ? " *" : "");
+                }
+                const char* typ = loraIndex == 0 ? "EU" : loraIndex == 1 ? "PL" : loraIndex == 2 ? "UK" : "US";
+                displayShow(String(" MOC LORA ") + typ + ">", o[0], o[1], o[2], o[3], o[4]);
+                break;
+            }
+            case 29030: // 29.11 (uzytkownik): 2.Configuration ---> Kulka ---> Zawsze / Tylko pisanie (* = obecne)
+            case 29031: {
+                const bool on = JOYSTICK_Utils::typingOnly();
+                displayShow(" KULKA>", String(menuDisplay == 29030 ? "> " : "  ") + "Zawsze" + (on ? "" : " *"),
+                            String(menuDisplay == 29031 ? "> " : "  ") + "Tylko pisanie" + (on ? " *" : ""),
+                            "", "Tylko pisanie: kulka", "tylko przy tekscie");
+                break;
+            }
+            #endif
             case 280:   // 2.Configuration ---> Dotyk ---> wl./wyl.
             case 281:   // 2.Configuration ---> Dotyk ---> kalibracja
                 displayShow(" DOTYK>", String(menuDisplay == 280 ? "> " : "  ") + "Dotyk bez mapy (" + checkProcessActive(TOUCH_Utils::enabled()) + ")",
@@ -1057,8 +1159,28 @@ namespace MENU_Utils {
             #if defined(HAS_GAME) && defined(HAS_SSTV) && defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
             case 75:    // 20.11 (uzytkownik): Wyscigi
             #endif
+            #if defined(HAS_MESH) && defined(HAS_GAME) && defined(HAS_SSTV) && defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+            case 76:    // 20.11 (uzytkownik): Mesh - Meshtastic + MeshCore
+            #endif
+            #if defined(HAS_SAT) && defined(HAS_MESH) && defined(HAS_GAME) && defined(HAS_SSTV) && defined(HAS_RADIO70) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS)
+            case 77:    // 21.11 (uzytkownik): Satelity - przeloty, Doppler, SSTV
+            #endif
+            #if defined(HAS_APRS2) && defined(HAS_SAT) && defined(APPS_IN_EXTRAS)
+            case 78:    // 21.11 (uzytkownik): APRS 2m - dekoder AX.25
+            #endif
+            #if defined(HAS_RADIO2M) && defined(HAS_APRS2) && defined(HAS_SAT) && defined(APPS_IN_EXTRAS)
+            case 79:    // 21.11 (uzytkownik): Radio 2m - odbior FM (bez nadawania)
+            #endif
             {
-                #if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME)
+                #if defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME) && defined(HAS_MESH) && defined(HAS_SAT) && defined(HAS_APRS2) && defined(HAS_RADIO2M)
+                    const int n = 20;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME) && defined(HAS_MESH) && defined(HAS_SAT) && defined(HAS_APRS2)
+                    const int n = 19;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME) && defined(HAS_MESH) && defined(HAS_SAT)
+                    const int n = 18;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME) && defined(HAS_MESH)
+                    const int n = 17;
+                #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV) && defined(HAS_GAME)
                     const int n = 16;
                 #elif defined(HAS_GPSINFO) && defined(HAS_WIFIBT) && defined(HAS_ISM) && defined(APPS_IN_EXTRAS) && defined(HAS_RADIO70) && defined(HAS_SSTV)
                     const int n = 15;
@@ -1090,6 +1212,10 @@ namespace MENU_Utils {
                         case 13: return "Radio70 (FM 70 cm)";
                         case 14: return "SSTV (obrazy)";
                         case 15: return "Wyscigi (radio)";
+                        case 16: return "Mesh (MT+MeshCore)";
+                        case 17: return "Satelity (SSTV)";
+                        case 18: return "APRS 2m (AX.25)";
+                        case 19: return "Radio 2m (odbior)";
                         default: return "Informacje GPS";
                     }
                 };
@@ -1116,12 +1242,25 @@ namespace MENU_Utils {
             case 9200:  // 14.11: INFO ekranu glownego (klawisz I)
                 INFO_Screen::show(INFO_Screen::INFO_MAIN);
                 break;
+            case 9201:  // 21.11: INFO ekranu glownego, strona 2 (menu, dotyk, konfiguracja)
+                INFO_Screen::show(INFO_Screen::INFO_MAIN2);
+                break;
             case 9000:  //  9. multiPress Menu ---> Turn ON WiFi AP
-                displayShow(" KONFIG>", "> Wylacz tracker","  Konfig. WiFi AP",  "","",lastLine);
+            case 9001: {
+                #ifdef HAS_WEBAPP               // 22.11: strona WWW w tle (wlacz / wylacz, siec i adres gdy dziala)
+                    const bool ww = WEBAPP_Utils::active();
+                    displayShow(" KONFIG>", String(menuDisplay == 9000 ? "> " : "  ") + "Wylacz tracker",
+                                String(menuDisplay == 9001 ? "> " : "  ") + (ww ? "Strona WWW: wylacz" :
+                                    WEBAPP_Utils::starting() ? "Strona WWW: lacze" : "Strona WWW: wlacz"),
+                                ww ? "  WiFi " + WEBAPP_Utils::ssid() : String(""),
+                                ww ? "  " + (WEBAPP_Utils::lanIP().length() ? WEBAPP_Utils::lanIP() : String("192.168.4.1")) : String(""),
+                                lastLine);
+                #else
+                    displayShow(" KONFIG>", String(menuDisplay == 9000 ? "> " : "  ") + "Wylacz tracker",
+                                String(menuDisplay == 9001 ? "> " : "  ") + "Konfig. WiFi AP", "", "", lastLine);
+                #endif
                 break;
-            case 9001:  //  9. multiPress Menu
-                displayShow(" KONFIG>", "  Wylacz tracker","> Konfig. WiFi AP",  "","",lastLine);
-                break;
+            }
 
 
 //////////
@@ -1217,9 +1356,9 @@ namespace MENU_Utils {
                         fourthRowMainMenu += String(MSG_Utils::getNumWLNKMails());
                         fourthRowMainMenu += " **";
                     }
-                    if (MSG_Utils::getNumAPRSMessages() > 0) {
-                        fourthRowMainMenu = "*** MESSAGES: ";
-                        fourthRowMainMenu += String(MSG_Utils::getNumAPRSMessages());
+                    if (MSG_Utils::getUnreadAPRS() > 0) {        // 20.11: tylko nieprzeczytane (Wiadomosci -> Oznacz przeczytane)
+                        fourthRowMainMenu = "*** NOWE WIAD.: ";
+                        fourthRowMainMenu += String(MSG_Utils::getUnreadAPRS());
                         fourthRowMainMenu += " ***";
                     }
                     if (!gpsIsActive) {

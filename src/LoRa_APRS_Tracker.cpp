@@ -39,6 +39,10 @@ ____________________________________________________________________*/
 
 #include <Preferences.h>        // 20.11: powod restartu (NVS "diag")
 #include <esp_system.h>
+#include <esp_timer.h>          // 22.11: straznik petli
+#include <esp_attr.h>
+#include <esp_core_dump.h>      // 22.11: stan zrzutu raz przy starcie (#I bez czytania flasha)
+#include "save_core.h"
 #include <BluetoothSerial.h>
 #include <APRSPacketLib.h>
 #include <TinyGPS++.h>
@@ -67,6 +71,7 @@ extern bool disableGPS;               // power_utils.cpp (14.11: GPSCFG tylko z 
 #include "msg_utils.h"
 #include "gps_utils.h"
 #include "web_utils.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
 #include "ble_utils.h"
 #include "wx_utils.h"
 #include "display.h"
@@ -85,14 +90,32 @@ extern bool disableGPS;               // power_utils.cpp (14.11: GPSCFG tylko z 
 #ifdef HAS_RADIO70
     #include "radio70_utils.h"
 #endif
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"
+#endif
 #ifdef HAS_SSTV
     #include "sstv_utils.h"
 #endif
 #ifdef HAS_GAME
     #include "game_utils.h"
 #endif
+#ifdef HAS_MESH
+    #include "mesh_utils.h"
+#endif
+#ifdef HAS_STNC
+    #include "stnc_utils.h"
+#endif
+#ifdef HAS_NPR
+    #include "npr_utils.h"
+#endif
+#ifdef HAS_SAT
+    #include "sat_utils.h"
+#endif
 #ifdef HAS_MAP
     #include "map_utils.h"
+    #ifdef HAS_ROUTES
+        #include "route_utils.h"        // 29.11: TRASY (KML, nagrywanie, odtwarzanie, nawigacja)
+    #endif
 #endif
 #endif
 #ifdef DEV_DIAG
@@ -160,8 +183,22 @@ uint8_t  bootReason = 0, badReason = 0;
 uint16_t bootNo = 0, badBoot = 0, badCount = 0;
 uint8_t  bootHist[8] = {0};                     // powody 8 ostatnich startow (najnowszy pierwszy)
 
+// 22.11 (zawis TKN-8 06:30: petla stala na blokadzie flasha, watchdog nic nie widzial): straznik petli - 60 s bez obiegu
+// petli = restart z zapisanym miejscem (RTC przezywa esp_restart; po starcie do NVS jako ostatni zly = 100)
+volatile uint8_t     g_saveCore = 1;            // rdzen zapisow w tle (save_core.h)
+RTC_NOINIT_ATTR uint32_t guardMagic;
+RTC_NOINIT_ATTR char     guardAt[20];
+static const uint32_t GUARD_MAGIC = 0x53544F50;
+volatile uint32_t    loopCnt = 0;
+volatile const char* loopAt  = "start";        // gdzie petla (po ktorym miejscu) - zapisywane przy zatrzymaniu
+bool                 cdBoot = false;            // zrzut po bledzie: sprawdzony raz przy starcie
+uint32_t             cdSizeBoot = 0;
+String               badAt;                     // miejsce ostatniego zatrzymania petli (straznik)
+
 static void bootRecord() {
     const esp_reset_reason_t rr = esp_reset_reason();
+    const bool guard = rr == ESP_RST_SW && guardMagic == GUARD_MAGIC;      // 22.11: restart przez straznika petli
+    guardMagic = 0;
     bootReason = (uint8_t)rr;
     Preferences p;
     if (!p.begin("diag", false)) return;
@@ -172,10 +209,14 @@ static void bootRecord() {
     bootHist[0] = (uint8_t)rr;
     p.putBytes("hist", bootHist, sizeof(bootHist));
     if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT ||
-        rr == ESP_RST_BROWNOUT) {
-        p.putUChar("bad", (uint8_t)rr);
+        rr == ESP_RST_BROWNOUT || guard) {
+        p.putUChar("bad", guard ? 100 : (uint8_t)rr);
         p.putUShort("badBoot", bootNo);
         p.putUShort("badN", p.getUShort("badN", 0) + 1);
+        if (guard) {
+            guardAt[sizeof(guardAt) - 1] = 0;
+            p.putString("badAt", guardAt);
+        }
     }
     if (p.getUShort("badN", 0) && p.getUChar("bad", 0) == ESP_RST_UNKNOWN) {   // 20.11 h1: reset z esptool liczony jako
         p.remove("bad");                                                    // zly - jednorazowe sprzatanie wpisu
@@ -185,11 +226,40 @@ static void bootRecord() {
     badReason = p.getUChar("bad", 0);
     badBoot   = p.getUShort("badBoot", 0);
     badCount  = p.getUShort("badN", 0);
+    badAt     = badReason == 100 ? p.getString("badAt", "?") : String("-");
     p.end();
+}
+
+static void guardCb(void*) {                    // timer co 1 s (zadanie esp_timer, wysoki priorytet)
+    static uint32_t last = 0, still = 0;
+    const uint32_t c = loopCnt;
+    if (c != last) {
+        last  = c;
+        still = 0;
+        return;
+    }
+    if (++still < 60) return;
+    guardMagic = GUARD_MAGIC;
+    strncpy(guardAt, (const char*)loopAt, sizeof(guardAt) - 1);
+    guardAt[sizeof(guardAt) - 1] = 0;
+    esp_restart();
+}
+
+static void guardStart() {
+    esp_timer_create_args_t a = {};
+    a.callback = guardCb;
+    a.name     = "straznik";
+    esp_timer_handle_t h;
+    if (esp_timer_create(&a, &h) == ESP_OK) esp_timer_start_periodic(h, 1000000);
 }
 
 void setup() {
     bootRecord();
+    {
+        size_t cdAddr = 0, cdSize = 0;          // 22.11: zrzut raz przy starcie - #I nie czyta flasha (blokada flasha)
+        cdBoot = esp_core_dump_image_get(&cdAddr, &cdSize) == ESP_OK;
+        cdSizeBoot = cdBoot ? (uint32_t)cdSize : 0;
+    }
     #if defined(BOARD_HAS_PSRAM) && defined(TTGO_T_DECK_PLUS)
         // 14.11: PSRAM 8 MB wlaczony - przydzialy ponizej 100 KB zostaja w RAM wewnetrznej jak dotad (Codec2, WiFi,
         // bufory DMA); od 100 KB w PSRAM: bufor ekranu 150 KB (zwalnia RAM na nagrywanie GLOSU) + slad, kratki, sonda
@@ -267,10 +337,14 @@ void setup() {
     POWER_Utils::lowerCpuFrequency();
     #ifdef HAS_MAP
         MAP_Utils::begin();             // 14.11: stacje, slad i moje ramki sprzed wylaczenia (ostatnia godzina)
+        #ifdef HAS_ROUTES
+            ROUTE_Utils::begin();       // 29.11: TRASY - pamiec PSRAM dla KML, stan nagrywania
+        #endif
     #endif
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Smart Beacon is: %s", Utils::getSmartBeaconState());
     startupScreenHold(1500);
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Setup Done!");
+    guardStart();                       // 22.11: straznik petli (tryb WWW AP wyzej sie nie konczy - tam go nie ma)
     menuDisplay = 0;
     #ifdef RPC_MicroTracker
         pinMode(BUTTON_AP_PIN, INPUT);
@@ -293,6 +367,7 @@ namespace PROF {
         loopStart = last = micros();
     }
     void mark(const char* n) {
+        loopAt = n;                     // 22.11: straznik petli - ostatnie przebyte miejsce
         uint32_t t = micros();
         if (t - last > worstSec) {
             worstSec = t - last;
@@ -320,6 +395,9 @@ namespace PROF {
 }
 
 bool voiceScreen() {                // ekran VOICE albo MAPA zajmuje wyswietlacz: ekran trackera go nie nadpisuje
+    #ifdef HAS_SAT
+        if (SAT_Utils::isActive()) return true;     // 21.11: Satelity (ekran jak Informacje GPS)
+    #endif
     #ifdef HAS_MAP
         if (MAP_Utils::isActive()) return true;
     #endif
@@ -337,9 +415,16 @@ bool voiceScreen() {                // ekran VOICE albo MAPA zajmuje wyswietlacz
 }
 
 void loop() {
+    loopCnt++;                          // 22.11: straznik petli
+    loopAt = "diag";
     #ifdef DEV_DIAG
         DIAG_Utils::loop();             // polecenia testowe przez USB (tylko wersja testowa)
     #endif
+    #ifdef HAS_WEBAPP
+        loopAt = "www";
+        WEBAPP_Utils::loop();           // 22.11: strona WWW w tle (wejscia ze strony, obraz, pasek skrotow)
+    #endif
+    loopAt = "mapa";
     #ifdef HAS_MAP
         MAP_Utils::trackTick();         // 14.11: wlasny slad na mapie (we wszystkich trybach)
         {
@@ -349,6 +434,12 @@ void loop() {
             #endif
             #ifdef HAS_SSTV
                 busy = busy || SSTV_Utils::isActive();
+            #endif
+            #ifdef HAS_APRS2
+                busy = busy || APRS2_Utils::isActive();
+            #endif
+            #ifdef HAS_MESH
+                busy = busy || MESH_Utils::isActive();
             #endif
             #ifdef HAS_SPECTRUM
                 busy = busy || SPECTRUM_Utils::isActive();
@@ -360,6 +451,42 @@ void loop() {
                 busy = busy || VOICE_Utils::screenActive();
             #endif
             MAP_Utils::stationsTick(busy);
+        }
+    #endif
+    loopAt = "tryby";
+    #ifdef HAS_NPR
+        NPR_Utils::webPoll();               // 24.11: polecenia strony /npr (wlaczenie NPR tez z ekranu glownego)
+        if (NPR_Utils::isActive()) {        // 24.11: NPR - radio w zadaniu TDMA, ekran stoi (szyna SPI radia)
+            BATTERY_Utils::monitor();
+            KEYBOARD_Utils::read();
+            NPR_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_STNC
+        STNC_Utils::webPoll();              // 23.11: polecenia strony /modem (wlaczenie modemu tez z ekranu glownego)
+        if (STNC_Utils::isActive()) {       // 23.11: modem STNC (T-Deck <-> NPRv2), bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();
+            #endif
+            STNC_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
         }
     #endif
     #ifdef HAS_RADIO70
@@ -397,6 +524,48 @@ void loop() {
                 TOUCH_Utils::loop();
             #endif
             GAME_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_MESH
+        if (MESH_Utils::isActive()) {       // 20.11: Mesh - odbior Meshtastic + MeshCore (lista, mapa), bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();
+            #endif
+            MESH_Utils::loop();
+            if (gpsIsActive) {
+                GPS_Utils::getData();
+                GPS_Utils::setDateFromData();
+            }
+            return;
+        }
+    #endif
+    #ifdef HAS_APRS2
+        if (APRS2_Utils::isActive()) {      // 21.11: APRS 2m (odbior AX.25 przez Radio70 / mikrofon), bez LoRa APRS
+            BATTERY_Utils::monitor();
+            #ifdef BUTTON_PIN
+                BUTTON_Utils::loop();
+            #endif
+            KEYBOARD_Utils::read();
+            #ifdef HAS_JOYSTICK
+                JOYSTICK_Utils::loop();
+            #endif
+            #ifdef HAS_TOUCHSCREEN
+                TOUCH_Utils::loop();
+            #endif
+            APRS2_Utils::loop();
             if (gpsIsActive) {
                 GPS_Utils::getData();
                 GPS_Utils::setDateFromData();
@@ -534,6 +703,12 @@ void loop() {
     PROF::mark("LoRa RX");
 
     MSG_Utils::checkReceivedMessage(packet);
+    #ifdef HAS_WEBAPP
+        if (WEBAPP_Utils::active()) {   // 22.11: panel /konfig - lista odebranych i "Wyslij beacon teraz"
+            if (packet.text.length() > 3) WEB_Utils::addReceivedPacket(packet.text.substring(3), packet.rssi, packet.snr);
+            WEB_Utils::serviceBeacon();
+        }
+    #endif
     MSG_Utils::processOutputBuffer();
     MSG_Utils::clean15SegBuffer();
     PROF::mark("wiadomosci");
@@ -602,10 +777,16 @@ void loop() {
     #endif
     PROF::mark("glos");
     #ifdef HAS_MAP
+        #ifdef HAS_ROUTES
+            ROUTE_Utils::webPoll();     // 29.11: KML z panelu WWW - dekodowanie i zapis w petli glownej
+        #endif
         MAP_Utils::loop();              // mapa rysuje sie tylko po zmianie (tracker pracuje dalej)
     #endif
     #ifdef HAS_GPSINFO
         GPSINFO_Utils::loop();          // 14.11: Informacje GPS (co 1 s)
+        #ifdef HAS_SAT
+            SAT_Utils::loop();          // 21.11: Satelity (tracker pracuje dalej; tez koniec pobierania TLE w tle)
+        #endif
     #endif
     #ifdef HAS_WIFIBT
         WIFIBT_Utils::loop();           // 15.11: Analizator WiFi / BT (skan, dzwiek, ekran; tracker pracuje dalej)

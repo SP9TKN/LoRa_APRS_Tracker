@@ -11,6 +11,7 @@
  * Polaryzacja: AUTO szuka obu wariantow FSC i zapamietuje wykryty (dotyczy tez nadawania).
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include "info_screen.h"           // 14.11: strona INFO (klawisz I)
 #include <Preferences.h>     // poza #ifdef: wyszukiwarka bibliotek PlatformIO nie widzi makr z board_pinout.h
 #include "board_pinout.h"
@@ -203,6 +204,7 @@ namespace POCSAG_Utils {
 
     // ekran
     Screen              screen          = SCR_LIST;
+    bool textEntry() { return screen == SCR_COMPOSE || screen == SCR_EDIT; }     // 29.11: Kulka "tylko pisanie"
     bool                uiDirty         = true;
     uint32_t            lastKeyMs       = 0;
     uint32_t            lastDrawMs      = 0;
@@ -500,16 +502,15 @@ namespace POCSAG_Utils {
     }
 
     void saveHistory() {
-        File f = SPIFFS.open(HISTORY_FILE, "w");
+        MemOut f;                                   // 23.11: zapis z kontrola przez plik tymczasowy
         histDirty = false;
-        if (!f) return;
         for (size_t i = 0; i < history.size(); i++) {
             const Msg& m = history[i];
             String line = String(m.time) + "|" + String(m.ric) + "|" + String(m.func) + "|" + String(m.flags) + "|" +
                           String(m.rssi) + "|" + String(m.baud) + "|" + cleanField(m.text) + "|" + cleanField(m.alt) + "\n";
             f.print(line);
         }
-        f.close();
+        if (!f.saveAtomic(SPIFFS, HISTORY_FILE)) histDirty = true;
     }
 
     void loadHistory() {

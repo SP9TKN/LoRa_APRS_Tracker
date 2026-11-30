@@ -16,6 +16,7 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include <APRSPacketLib.h>
 #include <TinyGPS++.h>
 #include <SPIFFS.h>
@@ -91,13 +92,12 @@ namespace GPS_Utils {
     }
 
     void saveBaudRate(uint32_t baud) {
-        File file = SPIFFS.open(GPS_BAUD_FILE, "w");
-        if (!file) {
+        MemOut file;                                // 23.11: zapis z kontrola
+        file.print(baud);
+        if (!file.saveAtomic(SPIFFS, GPS_BAUD_FILE)) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "GPS", "Could not save baud rate");
             return;
         }
-        file.print(baud);
-        file.close();
     }
 
     bool probeBaudRate(uint32_t baud) {

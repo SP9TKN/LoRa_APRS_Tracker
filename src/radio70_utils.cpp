@@ -41,6 +41,12 @@
 #include "lora_utils.h"
 #include <TFT_eSPI.h>
 #include <soc/spi_struct.h>
+#ifdef HAS_SAT
+    #include "sat_utils.h"
+#endif
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"            // 21.11: dekoder APRS w tle na fonii Radio70
+#endif
 
 #ifndef RADIO_TCXO_VOLTAGE
     #define RADIO_TCXO_VOLTAGE  1.8     // jak lora_utils.cpp (T-Deck Plus: 1,8 V)
@@ -56,12 +62,21 @@ extern TFT_eSPI         tft;                        // display.cpp (test #R70SPI
 void displayWake();                                 // display.cpp: SLPOUT + DISPON
 void displayNop();                                  // display.cpp: NOP ST7789 (pierwszy zapis po radiu na wspolnej szynie)
 void displayPushRegion(int x, int y, int w, int h); // display.cpp: prostokat bufora ekranu -> TFT
+extern volatile uint32_t g_framePushN;          // display.cpp: licznik zmian obrazu (strona WWW)
 
 namespace RADIO70_Utils {
 
     // ------------------------------------------------------------------ stale
 
     const uint32_t  F_MIN = 430000000UL, F_MAX = 447000000UL;       // uzytkownik 17.11: "430-447"
+    // 21.11 (APRS 2m): odbior 144-148 MHz tylko w trybie ext (moduly), SX1262 poza specyfikacja (od 150 MHz) -
+    // RadioLib tego nie przepuszcza, wiec FRF i kalibracja obrazu ustawiane wprost. NADAWANIE ponizej 300 MHz ZABLOKOWANE.
+    const uint32_t  F2_MIN = 144000000UL, F2_MAX = 148000000UL;
+    inline bool fOk(uint32_t hz) { return (hz >= F_MIN && hz <= F_MAX) || (hz >= F2_MIN && hz <= F2_MAX); }
+    uint8_t         band = 0;                       // 21.11 (uzytkownik: "osobny modul RX dla radio2m (tak jak radio70) ale bez
+                                                    // nadawania"): 0 = Radio70 (430-447 MHz), 1 = Radio 2m (144-148, tylko odbior)
+    inline uint32_t bMin() { return band ? F2_MIN : F_MIN; }
+    inline uint32_t bMax() { return band ? F2_MAX : F_MAX; }
     const uint8_t   W_N = 6;                                // 0 = 6,25  1 = 12,5  2 = 25  3 = 9  4 = 15  5 = 20 kHz
     const uint16_t  W_HZ[W_N]   = {6250, 12500, 25000, 9000, 15000, 20000};    // szerokosc kanalu
     const uint8_t   W_NEXT[W_N] = {3, 4, 0, 1, 5, 2};       // klawisz X: 6,25 -> 9 -> 12,5 -> 15 -> 20 -> 25 -> 6,25
@@ -137,6 +152,7 @@ namespace RADIO70_Utils {
     uint32_t        enterMs  = 0;
     enum Scr : uint8_t { SCR_MAIN, SCR_MEM, SCR_FREQ, SCR_INFO };
     Scr             screen  = SCR_MAIN;
+    bool textEntry() { return screen == SCR_FREQ; }                                // 29.11: Kulka "tylko pisanie"
     int             memSel  = 0;
     String          freqBuf;
     String          msg;
@@ -150,6 +166,8 @@ namespace RADIO70_Utils {
     volatile bool   engQuit = false;
     volatile bool   engDone = true;
     volatile bool   retune  = false;
+    volatile bool   retuneSoft = false;             // 21.11: krok Dopplera satelity - bez zerowania toru i AFC (jak AFC)
+    bool            afcKeep = false;                // rxRadio: AFC przesuniete o krok zamiast od zera
     volatile bool   uiWants = false;                        // petla glowna czeka na szyne (ekran)
     TaskHandle_t    engTask = nullptr;
     SemaphoreHandle_t bus   = nullptr;
@@ -185,6 +203,7 @@ namespace RADIO70_Utils {
     volatile uint32_t txUpd = 0, txLate = 0, txStartMs = 0, micUnder = 0;
     volatile bool     txTimedOut = false;
     volatile uint32_t stBusWaitMax = 0, stLateIn = 0, stLateInMax = 0, stBusyN = 0, stBusyMax = 0;
+    volatile uint32_t stBusyTo = 0;                 // 21.11: BUSY ponad 10 ms (uklad nie odpowiada - np. 2 m poza specyfikacja)
     volatile uint32_t stGap[4] = {0, 0, 0, 0};
     volatile uint32_t uiPushTry = 0, uiPushOk = 0;
     volatile uint32_t stPieces = 0, stPieceMax = 0, stMissEv = 0, stPieceSum = 0, stProcMax = 0, stProcSum = 0, stProcN = 0;
@@ -198,7 +217,7 @@ namespace RADIO70_Utils {
     // 18.11 (uzytkownik: "jak sie naciska ... zmienia moc czy mic gain, to suwak dBm szwankuje"): zmiana ustawienia
     // przerysowywala CALY bufor (clear + wszystko), a zadanie radia w tym czasie wysylalo z niego wiersze S-metra =
     // na ekran szly czarne / niedorysowane kawalki. Teraz kazdy obszar czysci i rysuje tylko swoje wiersze.
-    enum : uint8_t { P_LABEL = 1, P_SET = 2, P_CT = 4, P_AFC = 8, P_HELP = 16 };
+    enum : uint8_t { P_LABEL = 1, P_SET = 2, P_CT = 4, P_AFC = 8, P_HELP = 16, P_FREQ = 32 };
     uint8_t           partMask = 0;                 // obszary do przerysowania i wyslania (petla glowna)
     bool              partial  = false;
 
@@ -208,6 +227,7 @@ namespace RADIO70_Utils {
     }
 
     void requestRect(int x0, int x1, int y0, int y1) {  // prostokat bufora ekranu do wyslania bez luki w fonii
+        g_framePushN = g_framePushN + 1;        // 22.11: strona WWW - ekran zmieniony (silnik wysle wiersze)
         if (x0 < 0) x0 = 0;
         if (x1 > 320) x1 = 320;
         if (x1 <= x0 || y1 <= y0) return;
@@ -389,6 +409,9 @@ namespace RADIO70_Utils {
         dirty = true;
     }
 
+    bool     bgOn = false;                          // 21.11: dekoder APRS w tle (odczep 16 kHz jak dla SSTV)
+    uint32_t bgSeen = 0;
+
     void loadSettings() {
         memset(mem, 0, sizeof(mem));
         Preferences p;
@@ -435,8 +458,18 @@ namespace RADIO70_Utils {
 
     uint32_t divR = 0, divT = 0, divX = 0;          // dzielniki zegara SPI: radio 8 MHz, ekran (SPI_FREQUENCY), nadawanie 16 MHz
 
+    inline void busyWait() {                        // 21.11: BUSY z limitem 10 ms (zwykle us) - bez zawieszenia zadania z szyna
+        if (!gpio_get_level((gpio_num_t)RADIO_BUSY_PIN)) return;
+        const uint32_t t = micros();
+        while (gpio_get_level((gpio_num_t)RADIO_BUSY_PIN))
+            if (micros() - t > 10000) {
+                stBusyTo++;
+                return;
+            }
+    }
+
     inline void spiCmd(const uint8_t* tx, uint8_t* rx, int n) {     // zawsze wewnatrz transakcji (bez blokady)
-        while (gpio_get_level((gpio_num_t)RADIO_BUSY_PIN)) {}
+        busyWait();
         GPIO.out_w1tc = (1UL << RADIO_CS_PIN);
         spiTransferBytesNL(SPI.bus(), tx, rx, n);
         GPIO.out_w1ts = (1UL << RADIO_CS_PIN);
@@ -515,7 +548,7 @@ namespace RADIO70_Utils {
     inline uint8_t rssiRaw() {                      // GetRssiInst: RSSI = -wartosc/2 dBm
         if (gpio_get_level((gpio_num_t)RADIO_BUSY_PIN)) {           // pomiar: chip zajety przy odczycie
             const uint32_t t = micros();
-            while (gpio_get_level((gpio_num_t)RADIO_BUSY_PIN)) {}
+            busyWait();
             const uint32_t b = micros() - t;
             stBusyN++;
             if (b > stBusyMax) stBusyMax = b;
@@ -749,6 +782,8 @@ namespace RADIO70_Utils {
     const float DE_G = 3.48f;                       // ... poziom wyrownany na 1 kHz
     volatile bool expOn = true;                     // ekspander (#R70EXP 0/1)
 
+    volatile bool tapNoGate = false;                // 21.11: odczep bez blokady (dekoder APRS 2m slyszy slabe ramki)
+
     inline bool rxFeed(RxDsp& d, uint8_t raw, int16_t& out) {
         const float v = -0.5f * (float)raw;         // dBm
         d.lastV = v;
@@ -802,7 +837,8 @@ namespace RADIO70_Utils {
         d.aud += (fabsf(d.de) - d.aud) * 0.001f;    // srednia |fonia| ~60 ms
         d.gate += (d.gateT - d.gate) * 0.004f;
         rxU = dd * DE_G * rxAG * d.gate;            // wejscie redukcji szumu (bez ekspandera, bez glosnosci)
-        float r = dd * DE_G * rxAG * 1200.0f * d.gate * d.xG;  // nagranie testowe: stale wzmocnienie (jak glosnosc 6)
+        float r = dd * DE_G * rxAG * 1200.0f * (tapNoGate ? 1.0f : d.gate) * d.xG;  // nagranie / odczep: stale wzmocnienie
+                                                    // (jak glosnosc 6); 21.11 APRS 2m: dekoder bez blokady (SQL tylko glosnik)
         if (r > 30000.0f) r = 30000.0f;
         else if (r < -30000.0f) r = -30000.0f;
         d.lastRec = (int16_t)r;
@@ -1070,7 +1106,7 @@ namespace RADIO70_Utils {
     inline void rxOut(RxDsp& d, uint8_t raw) {
         int16_t a;
         if (!rxFeed(d, raw, a)) return;
-        if (nrOn && nrActive) nrPush(rxU, d.gateT > 0.5f && d.gate > 0.95f, d.gateT < 0.5f);   // NR (rdzen 1) gra do glosnika
+        if (nrOn && nrActive && !extOn) nrPush(rxU, d.gateT > 0.5f && d.gate > 0.95f, d.gateT < 0.5f);   // NR (rdzen 1); SSTV bez NR
         else if (spkOn) spkPut(beepMix(a));
         rxULast = rxU;
         if (extTap) tapPut(d.lastRec);
@@ -1086,7 +1122,7 @@ namespace RADIO70_Utils {
         for (int k = 0; k < n; k++) {
             // 19.11: do NR wygaszenie do zera w 2 ms zamiast trzymania ostatniej probki (stala skladowa przez 25 ms dawala
             // "pykniecie" przy probie strony / AFC; po luce i tak fonia wchodzi lagodnie od zera)
-            if (nrOn && nrActive) nrPush(k < 32 ? rxULast * (1.0f - (float)k / 32.0f) : 0.0f, false, false);
+            if (nrOn && nrActive && !extOn) nrPush(k < 32 ? rxULast * (1.0f - (float)k / 32.0f) : 0.0f, false, false);
             else if (spkOn) spkPut(beepMix(d.lastOut));
             if (extTap) tapPut(d.lastRec);
             if (recOn && !recRaw && !recPost) {
@@ -1115,8 +1151,20 @@ namespace RADIO70_Utils {
     volatile float    stAfcD = 0, stAfcCur = 0, stAfcOther = 0;
     volatile uint16_t afcNoCar = 1000;              // porcje bez nosnej (pojawienie sie nosnej po >= 200 ms = pomiar AFC)
 
+    volatile bool     strongOn = false;             // 21.11 APRS 2m: silna nosna - punkt pracy dalej na zboczu
+    volatile uint32_t stStrong = 0, stStrongFrz = 0;
+    volatile int32_t  strongAdd = 10000;            // Hz dalej od pasma przepustowego (#R70STR; 6 kHz nie wystarczalo)
+    volatile float    strongOnDbm = -62.0f, strongOffDbm = -100.0f;
+    volatile bool     strongFrz = true;             // ARW zamrozona na czas silnej nosnej (bez przelaczen w rytm tonow)
+    volatile bool     strongFrzReq = false, strongUnfrzReq = false;
+    uint8_t           strongFrzIn = 0;
+    float             strongPk = -200.0f;           // szczyt sredniej po ustaleniu (koniec nadawania = spadek o 20 dB)
+    uint16_t          strongT = 0;                  // porcje 8 ms od wlaczenia (twardy limit 5 s)
+    uint8_t           agcReg08A7 = 0;               // wartosc domyslna rejestru ARW (czytana raz, poza petla odbioru)
+    bool              agcRegRead = false;
+
     inline uint32_t loHz() {                        // czestotliwosc odbiornika (kanal na zboczu filtra)
-        const int32_t off = (int32_t)(offOver > 0 ? (uint32_t)offOver : W_OFF[wIdx]);
+        const int32_t off = (int32_t)(offOver > 0 ? (uint32_t)offOver : W_OFF[wIdx]) + (strongOn ? strongAdd : 0);
         return (uint32_t)((int32_t)freqHz + afcHz + (int32_t)side * off);
     }
 
@@ -1191,8 +1239,44 @@ namespace RADIO70_Utils {
             else d.rsOpen = false;
         }
         sigOpen = d.rsOpen;
+        // 21.11 (APRS 2m, odczep bez blokady): bardzo silny nadajnik (np. domowy -44 dBm, +-5 kHz) wchodzil wierzcholkami w
+        // pasmo przepustowe (plaskie), AGC przelaczalo sie co okres tonu - fonia z harmonicznymi, ramki nie przechodzily.
+        // Silna nosna = punkt pracy 6 kHz dalej na zboczu (miekko, w czasie flag na poczatku ramki); koniec = z powrotem.
+        if (tapNoGate) {
+            if (!strongOn && d.mean > strongOnDbm) {
+                strongOn = true;
+                stStrong++;
+                retuneSoft = true;
+                retune = true;
+                strongFrzIn = strongFrz ? 3 : 0;    // 21.11: ~24 ms po przestrojeniu ARW ustalona na szczytach -> zamrozenie
+                strongT = 0;
+                strongPk = -200.0f;
+            } else if (strongOn && (d.mean < strongOffDbm || (strongT > 12 && d.mean < strongPk - 20.0f) || strongT > 625)) {
+                // koniec: ponizej progu, spadek 20 dB od szczytu (przy zamrozonej ARW tlo bywa wyzej niz -100) albo 5 s
+                strongOn = false;
+                strongFrzIn = 0;
+                if (strongFrz) {                    // odmrozenie + pelne strojenie (ARW od nowa, czula na slabe)
+                    strongUnfrzReq = true;
+                    retuneSoft = false;
+                } else {
+                    retuneSoft = true;
+                }
+                retune = true;
+            }
+            if (strongFrzIn && --strongFrzIn == 0 && strongOn) strongFrzReq = true;
+            if (strongOn) {
+                if (strongT < 60000) strongT++;
+                if (strongT == 12) strongPk = d.mean;           // 100 ms po przestrojeniu (srednia ustalona)
+                else if (strongT > 12 && d.mean > strongPk) strongPk = d.mean;
+            }
+        } else if (strongOn) {
+            strongOn = false;
+            strongFrzIn = 0;
+            if (strongFrz) strongUnfrzReq = true;
+            retune = true;
+        }
         const bool open = d.rsOpen && (ctIdx == 0 || ctOk);     // blokada tonowa CTCSS jak w PMR
-        if (open && d.gateT < 0.5f) {               // 19.11: otwarcie blokady = tor fonii od nowa. Skok RSSI przy pojawieniu
+        if (open && d.gateT < 0.5f && !tapNoGate) { // 19.11: otwarcie blokady = tor fonii od nowa. Skok RSSI przy pojawieniu
             d.dcX = d.lastV;                        // sie nosnej (~47 dB) szedl przez filtr skladowej stalej i filtry fonii,
             d.dcY = 0.0f;                           // a bramka zdazyla sie czesciowo otworzyc: trzask na poczatku kazdej
             d.lp1.z1 = d.lp1.z2 = d.lp2.z1 = d.lp2.z2 = 0.0f;  // relacji (z NR do ~6000 przy tle 1-2, bez NR ~2500/250)
@@ -1208,18 +1292,33 @@ namespace RADIO70_Utils {
         sqOpen  = open;
     }
 
+    uint8_t calBand = 0;                            // 21.11: kalibracja obrazu: 0 = 70 cm, 1 = 2 m
+
     void rxRadio() {                                // wolane z szyna SPI w reku
         rxC2 = bwOver > 0 ? 0.0f : W_C2[wIdx];      // przy filtrze testowym (#R70BW) bez korekty
         rxAG = W_AG[wIdx];
         static uint32_t afcF = 0;
         static uint8_t  afcW = 255;
         if (freqHz != afcF || wIdx != afcW) {       // inny kanal / szerokosc: AFC od zera
-            afcHz = 0;
-            afcNoCar = 1000;
+            if (afcKeep && wIdx == afcW) {          // 21.11: krok Dopplera - poprawka AFC przesunieta o ten krok
+                int32_t a = afcHz - (int32_t)(freqHz - afcF);
+                if (a > 3000) a = 3000;
+                if (a < -3000) a = -3000;
+                afcHz = a;
+            } else {
+                afcHz = 0;
+                afcNoCar = 1000;
+            }
             afcF = freqHz;
             afcW = wIdx;
         }
         radio.standby();
+        const uint8_t band = freqHz < 300000000UL ? 1 : 0;      // 21.11: zmiana pasma (2 m <-> 70 cm) = nowa kalibracja
+        if (band != calBand) {
+            if (band) radio.calibrateImageRejection(143.0f, 147.0f);
+            else radio.calibrateImageRejection(429.0f, 448.0f);
+            calBand = band;
+        }
         radio.setRxBoostedGainMode(rxBoost);
         radio.setRxBandwidth(bwOver > 0 ? bwOver : W_BW[wIdx]);
         radio.standby(RADIOLIB_SX126X_STANDBY_XOSC);
@@ -1227,6 +1326,11 @@ namespace RADIO70_Utils {
         radio.setRx(RADIOLIB_SX126X_RX_TIMEOUT_INF);
         delayMicroseconds(300);
         SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
+        if (!agcRegRead && !agcFrz) {               // 21.11: domyslna wartosc rejestru ARW (raz; przy strojeniu, nie w petli)
+            readRegs(0x08A7, &agcReg08A7, 1);
+            agcReg08A7 &= (uint8_t)~0x01;
+            agcRegRead = true;
+        }
         writeReg(0x089B, rssiAvg);                  // 0 = szybkie odswiezanie RSSI (jak dekoder ISM)
         if (agcFrz) writeReg(0x08A7, 0x01);         // automatyka stoi: bez zamrozen RSSI przy zmianach stopnia
         for (int i = 0; i < xN; i++) writeReg(xA[i], xV[i]);
@@ -1278,10 +1382,22 @@ namespace RADIO70_Utils {
         while (mode == M_RX && !engQuit) {
             if (retune) {
                 retune = false;
+                const bool soft = retuneSoft;
+                retuneSoft = false;
                 radioEnd();
+                afcKeep = soft;
                 rxRadio();
+                afcKeep = false;
                 radioBegin();
-                d.init();
+                if (soft) {                         // 21.11 (uzytkownik: "cos cyklicznie przycina"): krok Dopplera jak
+                    waitUs(4000);                   // przestrojenie AFC - tor odbioru bez zerowania (bylo d.init() co krok)
+                    const float now = rssiMeanN(100);
+                    d.mean = d.fast = now;
+                    d.dcX = now;
+                    d.dcY = 0.0f;
+                } else {
+                    d.init();
+                }
                 nextQ = micros() << 2;
                 rowWin = false;
             }
@@ -1386,6 +1502,15 @@ namespace RADIO70_Utils {
                 if ((i & 31) == 31 && (mode != M_RX || engQuit || retune || uiWants)) break;
             }
             rxSquelch(d);
+            if (strongFrzReq) {                     // 21.11: silna nosna - ARW stoi (zapis w transakcji radia)
+                strongFrzReq = false;
+                writeReg(0x08A7, (uint8_t)(agcReg08A7 | 0x01));
+                stStrongFrz++;
+            }
+            if (strongUnfrzReq) {
+                strongUnfrzReq = false;
+                writeReg(0x08A7, (uint8_t)(agcReg08A7 & ~0x01));
+            }
             nChunks++;
             if (ctNotchHz != d.nHz) {               // wycinanie CTCSS: nowy ton (ustawiony / rozpoznany)
                 d.nHz = ctNotchHz;
@@ -1672,6 +1797,10 @@ namespace RADIO70_Utils {
     }
 
     void txRun() {
+        if (freqHz < 300000000UL) {                 // 21.11: 2 m - nigdy nie nadaje (kazda sciezka nadawania)
+            mode = M_RX;
+            return;
+        }
         static TxDsp t;
         t.init();
         firInit();
@@ -1897,6 +2026,30 @@ namespace RADIO70_Utils {
     }
 
     // obszary ekranu glownego (wiersze): kazdy czysci tylko swoje (patrz partialArea)
+    bool     satMode = false;
+    uint32_t satTuned = 0, satTickMs = 0, satLineMs = 0;
+    uint32_t sbF = 0;
+    uint8_t  sbW = 1, sbCt = 0;
+    int16_t  sbSq = -96, sbMem = -1;
+    bool     sbNr = true;
+    uint32_t satShowHz = 0;                         // czestotliwosc z Dopplerem na duzym polu (co 1 s)
+    String   satLine;
+
+    bool satRestore() {                             // true = byl tryb satelity (po wyjsciu: szczegoly satelity)
+        if (!satMode) return false;
+        freqHz = sbF;
+        wIdx = sbW;
+        sqDbm = sbSq;
+        memIdx = sbMem;
+        ctIdx = sbCt;
+        nrOn = sbNr;
+        satMode = false;
+        #ifdef HAS_SAT
+            SAT_Utils::trackEnd();
+        #endif
+        return true;
+    }
+
     const int A_LABEL0 = 70, A_LABEL1 = 92, A_SET0 = 92, A_SET1 = 134, A_CT0 = 155, A_CT1 = 178, A_AFC0 = 178, A_AFC1 = 200,
               A_HELP0 = 216, A_HELP1 = 240;
 
@@ -1911,15 +2064,21 @@ namespace RADIO70_Utils {
             }
         }
         String lab = li >= 0 ? memName(li) + "  " : String("");
+        if (satMode) lab = "SATELITA  ";
         lab += String(W_NAME[wIdx]) + " kHz";
+        if (satMode) lab += "  Doppler";
         if (ctIdx) lab += "  CT" + String(ctIdx) + " " + ctStr(ctIdx);    // kod PMR + ton
         txt(6, 86, lab, 0xFFE0, 1);
     }
 
     void drawSet() {                                // 18.11: dwa wiersze, trzy kolumny; "glosnik" (H/J) osobno od "mic"
         g().fillRect(0, A_SET0, 320, A_SET1 - A_SET0, 0x0000);     // (uzytkownik bral "glos" za mikrofon; "pisz mic nie mik")
-        txt(6, 106, "moc " + String(pwrDbm) + "dBm", 0xFFFF, 1);
-        txt(126, 106, "mic " + String(micLvl), 0xFFFF, 1);
+        if (band) {
+            txt(6, 106, "tylko odbior", 0x07FF, 1);     // 21.11: Radio 2m - bez mocy i mikrofonu
+        } else {
+            txt(6, 106, "moc " + String(pwrDbm) + "dBm", 0xFFFF, 1);
+            txt(126, 106, "mic " + String(micLvl), 0xFFFF, 1);
+        }
         txt(204, 106, "krok " + String(ST_NAME[stIdx % ST_N]), 0xFFFF, 1);
         txt(6, 126, "glosnik " + String(vol), 0xFFFF, 1);
         txt(126, 126, "SQL " + sqStr(), 0xFFFF, 1);
@@ -1928,6 +2087,10 @@ namespace RADIO70_Utils {
 
     void drawCt() {
         g().fillRect(0, A_CT0, 320, A_CT1 - A_CT0, 0x0000);
+        if (satMode) {                              // 21.11: satelita - elewacja, Doppler, czestotliwosc odbioru
+            txt(6, A_CT0 + 8, satLine.length() ? satLine : String("satelita: licze Doppler..."), 0x07FF, 0);
+            return;
+        }
         if (ctDet) {
             const bool same = !ctIdx || ctDet == ctIdx;
             txt(6, 172, "odbierany CT" + String(ctDet) + " " + ctStr(ctDet) + " Hz" + (ctIdx ? (same ? " OK" : " inny") : ""),
@@ -1947,20 +2110,37 @@ namespace RADIO70_Utils {
     }
 
     void drawHelp() {
-        bottom(msgOr("SPACJA nadaj W/S kanal A/D x10 F MHz ENT pam. I Q"),
-               "X szer T krok H/J gl. E/R mic K/L SQL O/P moc N NR");
+        if (band) {                                 // 21.11: Radio 2m - bez nadawania i pamieci
+            bottom(msgOr("TYLKO ODBIOR  W/S kanal  F MHz  I info  Q"),
+                   "X szer T krok H/J glosnik A/D SQL N NR C/V CTCSS");
+            return;
+        }
+        if (satMode) {
+            bottom(msgOr("SATELITA: Doppler stroi sam   H/J glosnik  A/D SQL"),
+                   "X szerokosc  N NR  I info  Q powrot do satelity");
+            return;
+        }
+        bottom(msgOr("SPACJA nadaj  W/S kanal  F MHz  ENT pamieci  I Q"),
+               "X szer T krok H/J gl. E/R mic A/D SQL O/P moc N NR");
     }
 
-    void drawMain(bool tx) {
-        TFTCANVAS_Utils::clear();
-        header("RADIO70", tx);
-        txt(196, 14, tx ? "NADAWANIE" : "ODBIOR", tx ? 0xFFFF : 0x07E0, 1);
-        const String f = mhz(freqHz);
+    const int A_FREQ0 = 22, A_FREQ1 = 70;           // 21.11: pas duzej czestotliwosci (Doppler satelity)
+
+    void drawBigFreq(bool tx) {
+        g().fillRect(0, A_FREQ0, 320, A_FREQ1 - A_FREQ0, 0x0000);
+        const String f = mhz(satMode && satShowHz ? satShowHz : freqHz);    // satelita: z poprawka Dopplera, zmienia sie
         TFTCANVAS_Utils::fontHuge();
         int16_t bx, by;
         uint16_t bw, bh;
         g().getTextBounds(f, 0, 60, &bx, &by, &bw, &bh);
-        txt((320 - (int)bw) / 2 - bx, 62, f, tx ? 0xF800 : 0xFFFF, 3);
+        txt((320 - (int)bw) / 2 - bx, 62, f, tx ? 0xF800 : (satMode ? 0x07FF : 0xFFFF), 3);
+    }
+
+    void drawMain(bool tx) {
+        TFTCANVAS_Utils::clear();
+        header(band ? "RADIO 2M" : "RADIO70", tx);
+        txt(196, 14, tx ? "NADAWANIE" : "ODBIOR", tx ? 0xFFFF : 0x07E0, 1);
+        drawBigFreq(tx);
         drawLabel();
         drawSet();
         if (tx) {
@@ -2004,17 +2184,42 @@ namespace RADIO70_Utils {
         TFTCANVAS_Utils::clear();
         header("WPISZ CZESTOTLIWOSC", false);
         txt(10, 80, "MHz: " + freqBuf + "_", 0xFFFF, 2);
-        bottom(msgOr("cyfry (sym + klawisz), kropka, ENTER = ustaw"), "Backspace kasuj  Q anuluj  zakres 430-447 MHz");
+        bottom(msgOr("cyfry (sym + klawisz), kropka, ENTER = ustaw"),
+               band ? "Backspace kasuj  Q anuluj  zakres 144-148 MHz" : "Backspace kasuj  Q anuluj  zakres 430-447 MHz");
     }
 
     void drawInfo() {
         TFTCANVAS_Utils::clear();
+        if (band) {                                 // 21.11: Radio 2m - tylko odbior
+            header("RADIO 2M - INFO", false);
+            const char* L2[] = {
+                "Odbiornik FM 2 m (144-148 MHz) na SX1262 - proba:",
+                " uklad od 150 MHz, antena 433 - slabe stacje odpadna.",
+                "TYLKO ODBIOR - T-Deck nigdy nie nadaje na 2 m.",
+                "W / S   kanal +/- 1 krok   kulka </>  10 krokow",
+                "F       wpisz MHz 144-148 (cyfry z sym)",
+                "X       szerokosc 6,25/9/12,5/15/20/25 kHz",
+                "T       krok strojenia 1/5/6,25/10/12,5/15/25 kHz",
+                "H / J   glosnik 0-10 (osobny od Radio70)",
+                "N       redukcja szumu odbioru wl./wyl. (NR)",
+                "A / D   SQL wyzej / nizej (dBm)",
+                "C / V   CTCSS (kody 1-38) / wyl.",
+                "W tle dekoder APRS: ramki na pasku i w APRS 2m (A).",
+                "Nastawy 2 m osobno od Radio70 (70 cm).",
+                "Q       wyjscie (tracker APRS wraca)",
+                "Pasek: sila sygnalu, kreska = SQL, zielony = slychac",
+                "AFC +-x,x kHz: dostrojenie do odbieranej stacji",
+                "Dowolny klawisz = powrot",
+            };
+            for (int i = 0; i < 17; i++) txt(4, 24 + i * 12, L2[i], i < 3 ? 0xFFE0 : 0xFFFF, 0);
+            return;
+        }
         header("RADIO70 - INFO", false);
         const char* L[] = {                         // 19.11: + NR/AFC; krok T obok X; pasek w 1 wierszu (do 52 znakow)
             "Radio FM 70 cm na chipie LoRa SX1262 (proba).",
             "Odbior: zbocze filtra + NR + AFC, nadaw.: PLL 32k/s",
             "SPACJA  nadawanie wl./wyl. (najwyzej 3 min)",
-            "W / S   kanal +/- 1 krok   A / D  10 krokow",
+            "W / S   kanal +/- 1 krok   kulka </>  10 krokow",
             "F       wpisz MHz 430-447 (cyfry z sym)",
             "ENTER/M pamieci PMR 1-16, M1-M20; Z zapisz",
             "X       szerokosc 6,25/9/12,5/15/20/25 kHz",
@@ -2022,7 +2227,7 @@ namespace RADIO70_Utils {
             "H / J   glosnik: glosnosc odbioru 0-10",
             "E / R   mic: czulosc mikrofonu 1-10 (1 = malo)",
             "N       redukcja szumu odbioru wl./wyl. (NR)",
-            "K / L   SQL (dBm)",
+            "A / D   SQL wyzej / nizej (dBm)",
             "O / P   moc nadawania -9 ... 22 dBm",
             "C / V   ton CTCSS (kody PMR 1-38) / wyl.",
             "Q       wyjscie (tracker APRS wraca)",
@@ -2058,8 +2263,8 @@ namespace RADIO70_Utils {
 
     void step(int n) {
         int64_t f = (int64_t)freqHz + (int64_t)n * (int64_t)ST_HZ[stIdx % ST_N];
-        if (f < (int64_t)F_MIN) f = F_MIN;
-        if (f > (int64_t)F_MAX) f = F_MAX;
+        if (f < (int64_t)bMin()) f = bMin();       // 21.11: pasmo biezacego modulu (Radio70 / Radio 2m)
+        if (f > (int64_t)bMax()) f = bMax();
         freqHz = (uint32_t)f;
         memIdx = -1;
         retune = true;
@@ -2074,6 +2279,10 @@ namespace RADIO70_Utils {
         if (mode != M_RX) return;
         if (txSrc == 0 && !micOpen()) {
             note("BLAD MIKROFONU (ES7210)");
+            return;
+        }
+        if (freqHz < 300000000UL) {                 // 21.11: 2 m - T-Deck NIGDY nie nadaje (filtr 433 przepuszcza harmoniczne)
+            note("2 m: TYLKO ODBIOR");
             return;
         }
         txTimedOut = false;
@@ -2101,13 +2310,13 @@ namespace RADIO70_Utils {
     void keyFreq(char c) {
         if (c == 13) {
             const double v = freqBuf.toDouble();
-            if (v >= 430.0 && v <= 447.0) {
+            if (v * 1e6 >= (double)bMin() && v * 1e6 <= (double)bMax()) {
                 freqHz = (uint32_t)llround(v * 1e6);
                 memIdx = -1;
                 retune = true;
                 screen = SCR_MAIN;
             } else {
-                note("zla czestotliwosc (430-447 MHz)");
+                note(band ? "zla czestotliwosc (144-148 MHz)" : "zla czestotliwosc (430-447 MHz)");
             }
             dirty = true;
             return;
@@ -2202,6 +2411,28 @@ namespace RADIO70_Utils {
             dirty = true;
             return;
         }
+        if (satMode) {                              // 21.11: odbior satelity - bez nadawania i recznego strojenia
+            switch (key) {
+                case (char)180: exit(); return;     // kulka w lewo = powrot do satelity
+                case ' ': case 'w': case 'W': case (char)181: case 's': case 'S': case (char)182:
+                case 'd': case 'D': case (char)183: case 'a': case 'A': case 'f': case 'F': case 'm': case 'M':
+                case 13: case 'c': case 'C': case 'v': case 'V':
+                    note("satelita: Doppler stroi sam, bez nadawania");
+                    return;
+                default: break;
+            }
+        }
+        if (band) {                                 // 21.11: Radio 2m - tylko odbior, bez pamieci 70 cm
+            switch (key) {
+                case ' ': case 'e': case 'E': case 'r': case 'R': case 'o': case 'O': case 'p': case 'P':
+                    note("Radio 2m: tylko odbior (T-Deck nie nadaje na 2 m)");
+                    return;
+                case 'm': case 'M': case 13: case 'z': case 'Z':
+                    note("Radio 2m: bez pamieci (F = MHz, W/S kanal)");
+                    return;
+                default: break;
+            }
+        }
         if (key == ' ') {                           // uzytkownik 17.11: "nadawanie zrob pod spacja"
             toggleTx();
             return;
@@ -2214,8 +2445,8 @@ namespace RADIO70_Utils {
         switch (key) {
             case 'w': case 'W': case (char)181: step(1); break;
             case 's': case 'S': case (char)182: step(-1); break;
-            case 'd': case 'D': case (char)183: step(10); break;
-            case 'a': case 'A': case (char)180: step(-10); break;
+            case (char)183: step(10); break;            // 21.11: x10 tylko kulka lewo/prawo (A/D = SQL)
+            case (char)180: step(-10); break;
             case 'f': case 'F':
                 freqBuf = "";
                 screen = SCR_FREQ;
@@ -2234,8 +2465,9 @@ namespace RADIO70_Utils {
             case 'j': case 'J': if (vol < 10) vol++; volG = VOL_K * vol; partialArea(P_SET); return;
             case 'e': case 'E': if (micLvl > 1) micLvl--; partialArea(P_SET); return;     // 18.11: mikrofon
             case 'r': case 'R': if (micLvl < 10) micLvl++; partialArea(P_SET); return;
-            case 'k': case 'K': if (sqDbm > -130) sqDbm--; partialArea(P_SET); return;
-            case 'l': case 'L': if (sqDbm < -40) sqDbm++; partialArea(P_SET); return;
+            // 21.11 (uzytkownik): SQL na A/D jak w APRS 2m - A wyzej (-120 -> -119), D nizej; K/L zostaja (ten sam kierunek)
+            case 'd': case 'D': case 'k': case 'K': if (sqDbm > -130) sqDbm--; partialArea(P_SET); return;
+            case 'a': case 'A': case 'l': case 'L': if (sqDbm < -40) sqDbm++; partialArea(P_SET); return;
             case 'o': case 'O': if (pwrDbm > -9) pwrDbm--; partialArea(P_SET); return;
             case 'p': case 'P': if (pwrDbm < 22) pwrDbm++; partialArea(P_SET); return;
             case 't': case 'T': stIdx = (uint8_t)((stIdx + 1) % ST_N); partialArea(P_SET); return;     // 18.11: krok
@@ -2254,6 +2486,87 @@ namespace RADIO70_Utils {
             default: return;
         }
         dirty = true;
+    }
+
+    uint32_t b7F = 0;                               // 21.11: nastawy 70 cm na czas Radio 2m (2 m zapisuje sie osobno: "r2m")
+    uint8_t  b7W = 1, b7St = 4, b7Ct = 0, b7V = 6;  // 21.11: tez glosnosc (2 m niezalezne od 70 cm)
+    int16_t  b7Sq = -96, b7Mem = -1;
+    bool     b7Nr = true;
+
+    bool is2m() { return band == 1; }
+
+    void band2mSave() {
+        Preferences p;
+        if (!p.begin("r2m", false)) return;
+        p.putUInt("f", freqHz);
+        p.putUChar("w", wIdx);
+        p.putShort("sq", sqDbm);
+        p.putUChar("st", stIdx);
+        p.putBool("nr", nrOn);
+        p.putUChar("ct", ctIdx);
+        p.putUChar("v", vol);
+        p.end();
+    }
+
+    bool band2mRestore() {                          // wyjscie z Radio 2m: zapis 2 m, nastawy 70 cm z powrotem (przed saveSettings)
+        if (band != 1) return false;
+        band2mSave();
+        freqHz = b7F;
+        wIdx = b7W;
+        stIdx = b7St;
+        ctIdx = b7Ct;
+        sqDbm = b7Sq;
+        memIdx = b7Mem;
+        nrOn = b7Nr;
+        vol = b7V;
+        volG = VOL_K * vol;
+        band = 0;
+        return true;
+    }
+
+    void enter();
+
+    void enter2m() {                                // 21.11: Radio 2m - domyslnie 145,500 MHz, 25 kHz, krok 12,5 kHz
+        if (active || extOn) return;
+        if (!loaded) {
+            loadSettings();
+            loaded = true;
+        }
+        b7F = freqHz;
+        b7W = wIdx;
+        b7St = stIdx;
+        b7Ct = ctIdx;
+        b7Sq = sqDbm;
+        b7Mem = memIdx;
+        b7Nr = nrOn;
+        b7V = vol;
+        uint32_t f = 145500000UL;
+        uint8_t w = 2, st = 4, ct = 0, v = 6;
+        int16_t sq = -96;
+        bool nr = nrOn;
+        Preferences p;
+        if (p.begin("r2m", true)) {
+            f = p.getUInt("f", f);
+            w = p.getUChar("w", w);
+            sq = p.getShort("sq", sq);
+            st = p.getUChar("st", st);
+            nr = p.getBool("nr", nr);
+            ct = p.getUChar("ct", ct);
+            v = p.getUChar("v", v);
+            p.end();
+        }
+        vol = v > 10 ? 6 : v;                       // 21.11 (uzytkownik): 2 m niezalezne od 70 cm - tez glosnosc
+        volG = VOL_K * vol;
+        freqHz = (f < F2_MIN || f > F2_MAX) ? 145500000UL : f;
+        wIdx = w % W_N;
+        sqDbm = (sq < -130 || sq > -40) ? -96 : sq;
+        stIdx = st % ST_N;
+        nrOn = nr;
+        ctIdx = ct > CT_N ? 0 : ct;
+        memIdx = -1;
+        band = 1;
+        enter();
+        if (!active) band2mRestore();
     }
 
     void enter() {
@@ -2288,6 +2601,21 @@ namespace RADIO70_Utils {
             TFTCANVAS_Utils::invalidate();
             return;
         }
+        #ifdef HAS_APRS2                            // 21.11: dekoder APRS w tle na tej samej fonii (ramki do modulu APRS 2m)
+            if (!tapBuf) tapBuf = (int16_t*)heap_caps_malloc(TAP_N * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (tapBuf) {
+                tapR = tapW = 0;
+                #ifdef HAS_SAT
+                    APRS2_Utils::bgBegin(satMode ? APRS2_Utils::SRC_SAT : APRS2_Utils::SRC_R70,
+                                         satMode ? SAT_Utils::trackName() : (band ? "Radio2m" : "Radio70"));
+                #else
+                    APRS2_Utils::bgBegin(APRS2_Utils::SRC_R70, band ? "Radio2m" : "Radio70");
+                #endif
+                bgSeen = 0;
+                bgOn = true;
+                extTap = true;
+            }
+        #endif
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "R70", "Radio70 wlaczone (LoRa APRS wstrzymany)");
         #ifdef DEV_DIAG
             Serial.printf("#R70START %lu ms od klawisza\n", (unsigned long)(millis() - enterMs));
@@ -2295,7 +2623,8 @@ namespace RADIO70_Utils {
     }
 
     bool engineStart() {                            // radio FSK + zadanie "r70" w odbiorze (z petli glownej, szyna wolna)
-        const int16_t st = radio.beginFSK(freqHz / 1000000.0f, 4.8f, 5.0f, W_BW[wIdx], 0, 16, RADIO_TCXO_VOLTAGE);
+        const float f0 = freqHz < 150000000UL ? 433.0f : freqHz / 1000000.0f;   // 21.11: 2 m - RadioLib odrzuca < 150 MHz
+        const int16_t st = radio.beginFSK(f0, 4.8f, 5.0f, W_BW[wIdx], 0, 16, RADIO_TCXO_VOLTAGE);
         if (st != RADIOLIB_ERR_NONE) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "R70", "beginFSK blad %d", (int)st);
             LoRa_Utils::setup();
@@ -2307,7 +2636,9 @@ namespace RADIO70_Utils {
         radio.setWhitening(false);
         radio.setDataShaping(RADIOLIB_SHAPING_NONE);
         radio.standby();
-        radio.calibrateImageRejection(429.0f, 448.0f);
+        if (freqHz < 300000000UL) radio.calibrateImageRejection(143.0f, 147.0f);    // 21.11: 2 m (eksperyment)
+        else radio.calibrateImageRejection(429.0f, 448.0f);
+        calBand = freqHz < 300000000UL ? 1 : 0;
         if (!bus) bus = xSemaphoreCreateMutex();
         divR = spiFrequencyToClockDiv(8000000);
         divX = spiFrequencyToClockDiv(16000000);
@@ -2358,14 +2689,33 @@ namespace RADIO70_Utils {
             active   = false;
             menuDisplay = 0;
             TFTCANVAS_Utils::invalidate();
+            band2mRestore();                        // 21.11: Radio 2m - nastawy 70 cm wracaja
+            const bool ws = satRestore();
+            (void)ws;
+            #ifdef HAS_SAT
+                if (ws) SAT_Utils::resumeDetail();
+            #endif
             return;
         }
         engineStop();
+        #ifdef HAS_APRS2
+            if (bgOn) {
+                bgOn = false;
+                extTap = false;
+                APRS2_Utils::bgEnd();
+            }
+        #endif
         active = false;
+        band2mRestore();                            // 21.11: Radio 2m - zapis 2 m osobno, nastawy 70 cm wracaja
+        const bool ws = satRestore();               // nastawy uzytkownika przed zapisem (nie czestotliwosc satelity)
+        (void)ws;
         saveSettings();
         menuDisplay   = 0;
         TFTCANVAS_Utils::invalidate();
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "R70", "Radio70 wylaczone");
+        #ifdef HAS_SAT
+            if (ws) SAT_Utils::resumeDetail();      // 21.11: powrot do szczegolow satelity
+        #endif
     }
 
     // ------------------------------------------------------------------ usluga dla SSTV (ext)
@@ -2387,6 +2737,29 @@ namespace RADIO70_Utils {
         vTaskDelete(nullptr);
     }
 
+    uint8_t userVol() {                             // 21.11 (uzytkownik: "glosnosc skala tak samo jak w radio 70")
+        if (!loaded) {
+            loadSettings();
+            loaded = true;
+        }
+        return extOn ? bkV : vol;
+    }
+
+    void setUserVol(uint8_t v) {
+        if (!loaded) {
+            loadSettings();
+            loaded = true;
+        }
+        if (v > 10) v = 10;
+        if (extOn) bkV = v;                         // po wyjsciu z modulu Radio70 wroci z ta glosnoscia
+        else vol = v;
+        Preferences p;
+        if (p.begin("r70", false)) {
+            p.putUChar("v", v);
+            p.end();
+        }
+    }
+
     bool extBegin(uint32_t hz, uint8_t w, int8_t pwr, uint8_t volume, uint8_t src) {
         if (active || extOn) return false;
         if (!loaded) {
@@ -2396,7 +2769,7 @@ namespace RADIO70_Utils {
         if (!tapBuf) tapBuf = (int16_t*)heap_caps_malloc(TAP_N * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!tapBuf) return false;
         bkF = freqHz; bkW = wIdx; bkP = pwrDbm; bkSq = sqDbm; bkV = vol; bkCt = ctIdx; bkSide = autoSide;
-        freqHz = (hz >= F_MIN && hz <= F_MAX) ? hz : 433400000UL;
+        freqHz = fOk(hz) ? hz : 433400000UL;        // 21.11: tez 2 m (tylko odbior, APRS 2m)
         wIdx   = w % W_N;
         pwrDbm = pwr;
         vol    = volume;
@@ -2435,6 +2808,7 @@ namespace RADIO70_Utils {
     void extEnd() {
         if (!extOn) return;
         extTap = false;
+        tapNoGate = false;
         if (extSrc == 1) {
             micTaskRun = false;
             const uint32_t t0 = millis();
@@ -2454,8 +2828,15 @@ namespace RADIO70_Utils {
     uint8_t extSource()             { return extSrc; }
     void extTune(uint32_t hz, uint8_t w) {
         if (!extOn) return;
-        freqHz = (hz >= F_MIN && hz <= F_MAX) ? hz : freqHz;
+        freqHz = fOk(hz) ? hz : freqHz;
         wIdx   = w % W_N;
+        retune = true;
+    }
+
+    void extTuneDoppler(uint32_t hz) {              // 21.11: SSTV z satelity - krok Dopplera bez zerowania toru odbioru
+        if (!extOn || !fOk(hz)) return;
+        freqHz = hz;
+        retuneSoft = true;
         retune = true;
     }
     void extSetVol(uint8_t v)       { vol = v > 10 ? 10 : v; volG = VOL_K * vol; }
@@ -2464,6 +2845,7 @@ namespace RADIO70_Utils {
     bool extSignal()                { return sigOpen; }
     bool extSqOpen()                { return sqOpen; }
     void extSetSql(int16_t dbm)     { extSqDbm = dbm < -130 ? -130 : (dbm > -40 ? -40 : dbm); }
+    void extTapNoSql(bool on)       { tapNoGate = on; }
     uint32_t extOverruns()          { return tapOver; }
 
     int extRead(int16_t* out, int maxN) {           // probki odczepu (16 kHz) od ostatniego odczytu
@@ -2479,6 +2861,7 @@ namespace RADIO70_Utils {
 
     bool extTx(float (*gen)(void*), void* ctx, uint32_t (*quiet)(void*)) {   // nadawanie z generatora (tylko odbiornik)
         if (!extOn || extSrc != 0 || mode != M_RX) return false;
+        if (freqHz < 300000000UL) return false;     // 21.11: 2 m - T-Deck NIGDY nie nadaje (filtr 433 przepuszcza harmoniczne)
         extQuiet  = quiet;
         extGen    = gen;
         extCtx    = ctx;
@@ -2493,6 +2876,7 @@ namespace RADIO70_Utils {
     bool extTxDone()                { return extGenEnd; }
 
     void extRect(int x0, int x1, int y0, int y1) {  // prostokat ekranu: odbior / nadawanie SSTV - zadanie, mikrofon - od razu
+        g_framePushN = g_framePushN + 1;        // 22.11: strona WWW - ekran zmieniony (silnik wysle wiersze)
         if (!extOn) return;
         if (extSrc == 0) {
             if (txSrc == 8 && (mode == M_TX || engMode == M_TX)) txQueue(x0, x1, y0, y1);
@@ -2510,6 +2894,7 @@ namespace RADIO70_Utils {
     // prostokat od razu przez szyne SPI - ta sama droga co pelny obraz po nadawaniu (on pokazywal nowe wartosci); przy
     // odbiorze luka w fonii na czas wysylki (kolumna ustawien SSTV ~6 ms), tylko po klawiszu
     void extPushRect(int x0, int x1, int y0, int y1) {
+        g_framePushN = g_framePushN + 1;        // 22.11: strona WWW - ekran zmieniony (silnik wysle wiersze)
         if (!extOn) return;
         if (extSrc == 0 && engTask && mode == M_RX && engMode == M_RX) {
             if (!busTake(60)) {
@@ -2558,6 +2943,7 @@ namespace RADIO70_Utils {
     bool extRowsIdle()              { return stripY < 0 && sendRow < 0; }
 
     void extPushAll() {                             // pelny obraz (przy odbiorze: luka ~40 ms w fonii)
+        g_framePushN = g_framePushN + 1;        // 22.11: strona WWW - ekran zmieniony (silnik wysle wiersze)
         if (extOn && extSrc == 0 && engTask) pushAll();
         else TFTCANVAS_Utils::push();
     }
@@ -2577,6 +2963,38 @@ namespace RADIO70_Utils {
     // 20.11 (uzytkownik: "na ekranie skanera pmr ... dodaj skrot r na danej transmisji ... przelaczy ze skanera na radio70
     // na dany kanal"): czestotliwosc i szerokosc z WIDMA, CTCSS wylaczony (skaner slyszy kazdy ton), etykieta PMR n / Mn
     // sama z czestotliwosci (drawLabel); dalej jak wejscie z menu (start w nastepnym obiegu petli)
+    // 21.11 (uzytkownik: "do satelit, oprocz z odbior sstv chcialbym miec dodane r jak radio, aby tez sluchac satelity"):
+    // Radio70 na czestotliwosci satelity, Doppler z SAT_Utils::trackHz co 0,5 s (przestrojenie od 500 Hz - kazde to
+    // krotka przerwa odbioru), SQL otwarty, bez CTCSS, BEZ nadawania i recznego strojenia. Nastawy uzytkownika
+    // (czestotliwosc, szerokosc, SQL, pamiec, CTCSS) wracaja po wyjsciu; Q wraca do szczegolow satelity.
+    void enterSat(uint32_t hz, uint8_t w) {
+        if (active || extOn) return;
+        if (!loaded) {
+            loadSettings();
+            loaded = true;
+        }
+        if (!fOk(hz)) return;                       // 21.11: tez 2 m (ISS 145,8 - tylko odbior)
+        sbF = freqHz;
+        sbW = wIdx;
+        sbSq = sqDbm;
+        sbMem = memIdx;
+        sbCt = ctIdx;
+        sbNr = nrOn;
+        nrOn = false;                               // 21.11: NR na samym szumie (otwarty SQL) "smiesznie gra" - N wlacza
+        satShowHz = hz;
+        satMode = true;
+        freqHz = hz;
+        wIdx = w % W_N;
+        memIdx = -1;
+        ctIdx = 0;
+        ctOk = false;
+        sqDbm = -130;                               // sygnal slaby i zmienny: blokada otwarta (K/L zmienia)
+        satTuned = hz;
+        satTickMs = satLineMs = 0;
+        satLine = "";
+        enter();
+    }
+
     void enterAt(uint32_t hz, uint8_t w) {
         if (active || extOn) return;
         if (!loaded) {
@@ -2653,6 +3071,40 @@ namespace RADIO70_Utils {
             note("limit 3 min - koniec nadawania");
         }
         if (mode == M_TX || engMode == M_TX) return;        // szyna u nadajnika
+        #ifdef HAS_APRS2
+            if (bgOn) {                             // 21.11: APRS w tle - ramki do modulu APRS 2m, napis na pasku pomocy
+                static int16_t ab[512];
+                int n, guard = 0;
+                while ((n = extRead(ab, 512)) > 0 && guard++ < 48) APRS2_Utils::bgFeed(ab, n);
+                if (APRS2_Utils::bgFrames() != bgSeen) {
+                    bgSeen = APRS2_Utils::bgFrames();
+                    msg = "APRS: " + APRS2_Utils::bgLast();
+                    msgMs = millis();
+                    if (screen == SCR_MAIN && !dirty) partialArea(P_HELP);     // bez pelnego przerysowania (luka w fonii)
+                    else dirty = true;
+                }
+            }
+        #endif
+        #ifdef HAS_SAT
+            if (satMode && mode == M_RX && millis() - satTickMs >= 500) {    // 21.11: Doppler satelity
+                satTickMs = millis();
+                uint32_t hz;
+                if (SAT_Utils::trackHz(hz)) {
+                    if (labs((long)hz - (long)satTuned) >= 500 && fOk(hz)) {
+                        freqHz = hz;
+                        satTuned = hz;
+                        retuneSoft = true;
+                        retune = true;
+                    }
+                    if (millis() - satLineMs >= 1000) {     // 21.11: duza czestotliwosc z Dopplerem + linia el / Doppler
+                        satLineMs = millis();               // (tylko te pasy ekranu - bez luki w fonii)
+                        satShowHz = hz;
+                        satLine = SAT_Utils::trackText() + "  nominalna " + mhz(SAT_Utils::trackF0());
+                        if (screen == SCR_MAIN) partialArea(P_CT | P_FREQ);
+                    }
+                }
+            }
+        #endif
         if (msg.length() && millis() - msgMs > 4000) {
             msg = "";
             if (screen == SCR_MAIN && !dirty) {     // tylko pasek pomocy (bez pelnego przerysowania = luki w fonii)
@@ -2694,6 +3146,7 @@ namespace RADIO70_Utils {
             if (m & P_LABEL) { drawLabel(); requestRows(A_LABEL0, A_LABEL1); }
             if (m & P_SET)   { drawSet();   requestRows(A_SET0, A_SET1); }
             if (m & P_CT)    { drawCt();    requestRows(A_CT0, A_CT1); }
+            if (m & P_FREQ)  { drawBigFreq(false); requestRows(A_FREQ0, A_FREQ1); }
             if (m & P_AFC)   { drawAfc();   requestRows(A_AFC0, A_AFC1); }
             if (m & P_HELP)  { drawHelp();  requestRows(A_HELP0, A_HELP1); }
         } else if (partial && screen != SCR_MAIN) {
@@ -2713,10 +3166,10 @@ namespace RADIO70_Utils {
 
     void serialCommand(const String& l) {
         if (l == "#R70") {
-            Serial.printf("#R70T szyna_max=%lu us spozn_w_porcji=%lu (max %lu us) busy=%lu (max %lu us) luki 1-3/4-15/16-63/64+ "
+            Serial.printf("#R70T szyna_max=%lu us spozn_w_porcji=%lu (max %lu us) busy=%lu (max %lu us) busy_10ms=%lu luki 1-3/4-15/16-63/64+ "
                           "= %lu/%lu/%lu/%lu ekran %lu/%lu kawalki %lu (max %lu us) spoznienia %lu bt=%d\n",
                           (unsigned long)stBusWaitMax, (unsigned long)stLateIn,
-                          (unsigned long)stLateInMax, (unsigned long)stBusyN, (unsigned long)stBusyMax, (unsigned long)stGap[0],
+                          (unsigned long)stLateInMax, (unsigned long)stBusyN, (unsigned long)stBusyMax, (unsigned long)stBusyTo, (unsigned long)stGap[0],
                           (unsigned long)stGap[1], (unsigned long)stGap[2], (unsigned long)stGap[3], (unsigned long)uiPushOk,
                           (unsigned long)uiPushTry, (unsigned long)stPieces, (unsigned long)stPieceMax, (unsigned long)stMissEv,
                           bluetoothActive ? 1 : 0);
@@ -2730,9 +3183,12 @@ namespace RADIO70_Utils {
             Serial.printf("#R70SD strona=%d auto=%d proby=%lu zmiany=%lu ostatnia %.1f/%.1f fonia=%.2f prog=%.2f\n", (int)side,
                           autoSide ? 1 : 0, (unsigned long)stProbe, (unsigned long)stSideSw, (double)stProbeCur,
                           (double)stProbeOther, (double)audNow, (double)audSilent);
-            Serial.printf("#R70T2 arw_zamr=%d stopien=%u naprawy=%lu uzbrojenia=%lu kawalek_sr=%.1f us obrobka_sr=%.1f us (max %lu)\n",
+            Serial.printf("#R70T2 arw_zamr=%d stopien=%u naprawy=%lu uzbrojenia=%lu kawalek_sr=%.1f us obrobka_sr=%.1f us (max %lu) "
+                          "silny=%d/%lu zamr_silny=%lu (+%ld Hz, %.0f/%.0f dBm, zamr %d, 08A7=%02X)\n",
                           agcFrz ? 1 : 0, (unsigned)agcStep, (unsigned long)stAgcFix, (unsigned long)stRearm, stPieces ? (double)stPieceSum / stPieces : 0.0,
-                          stProcN ? (double)stProcSum / stProcN : 0.0, (unsigned long)stProcMax);
+                          stProcN ? (double)stProcSum / stProcN : 0.0, (unsigned long)stProcMax, strongOn ? 1 : 0, (unsigned long)stStrong,
+                          (unsigned long)stStrongFrz, (long)strongAdd, (double)strongOnDbm, (double)strongOffDbm, strongFrz ? 1 : 0,
+                          (unsigned)agcReg08A7);
             Serial.printf("#R70 akt=%d tryb=%d/%d f=%lu szer=%u rssi=%.1f sq=%d otw=%d vol=%u moc=%d porcje=%lu luki=%lu "
                           "brak=%lu i2s=%lu tx=%lu spozn=%lu mic_brak=%lu zrodlo=%u plik=%lu nagr=%lu/%lu ekran=%d\n",
                           active ? 1 : 0, (int)mode, (int)engMode, (unsigned long)freqHz, (unsigned)W_HZ[wIdx],
@@ -3130,6 +3586,16 @@ namespace RADIO70_Utils {
             rssiAvg = (uint8_t)constrain(l.substring(8).toInt(), 0, 7);
             retune = true;
             Serial.printf("#R70AVG %u\n", (unsigned)rssiAvg);
+        } else if (l.startsWith("#R70STR ")) {      // 21.11: silna nosna (APRS 2m): dodatek Hz, prog wl./wyl. dBm, zamrozenie ARW
+            long add = 10000;
+            float on = -62.0f, off = -100.0f;
+            int frz = 1;
+            sscanf(l.c_str() + 8, "%ld %f %f %d", &add, &on, &off, &frz);
+            strongAdd    = (int32_t)constrain(add, 0L, 40000L);
+            strongOnDbm  = on;
+            strongOffDbm = off;
+            strongFrz    = frz != 0;
+            Serial.printf("#R70STR %ld %.0f %.0f %d\n", (long)strongAdd, (double)strongOnDbm, (double)strongOffDbm, strongFrz ? 1 : 0);
         } else if (l.startsWith("#R70BW ")) {       // test: filtr kHz i odstrojenie Hz biezacej szerokosci
             float bwk = 0;
             long off = 0;

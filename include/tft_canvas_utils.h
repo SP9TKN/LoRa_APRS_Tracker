@@ -33,6 +33,8 @@ namespace TFTCANVAS_Utils {
     void fontHuge();                        // FreeMonoBold24pt (odliczanie nagrywania)
     void pushRegion(int x, int y, int w, int h);    // tylko prostokat bufora -> ekran (malo SPI)
     void textAt(int x, int baseline, const String& text, bool inverted = false);
+    uint32_t hintGen();                     // 22.11 strona WWW: licznik zmian paska skrotow (znaki 6x8 na dole)
+    String hintText(int16_t& barY);         // linie paska ('\n'), barY = gora tla paska (0 = brak)
     void bar(int y, int h, const String& text, bool smallFont = false);
 
 }

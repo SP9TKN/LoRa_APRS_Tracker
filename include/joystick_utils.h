@@ -27,8 +27,17 @@ namespace JOYSTICK_Utils {
     void loop();
     void setup();
     void direction(uint8_t d);          // 14.11: jeden ruch kulki (0 gora, 1 dol, 2 lewo, 3 prawo) - tez z dotyku
+
+    // 29.11 (uzytkownik): Konfiguracja -> Kulka. "Tylko pisanie" = fizyczna kulka (toczenie i klik) dziala tylko na
+    // ekranach wpisywania tekstu (znak, wiadomosc, status, MHz, haslo WiFi...); dotyk i przyciski strony WWW bez zmian.
+    bool typingOnly();
+    void setTypingOnly(bool on);        // zapis NVS "kulka"/"pis"
+    bool textEntryNow();                // biezacy ekran = wpisywanie tekstu z klawiatury
+    bool physBlocked();                 // fizyczna kulka zablokowana na tym ekranie (tylko pisanie i nie pisanie)
+    void noteBlocked();                 // licznik zablokowanych ruchow / klikow (DIAG #JOYST)
     #ifdef DEV_DIAG
         void diagDir(uint8_t d);        // test: ruch kulki do kolejki (0 gora, 1 dol, 2 lewo, 3 prawo) - ta sama droga co przerwanie
+        String diagState();             // 29.11 #JOYST: tryb kulki, ekran pisania, zablokowane
     #endif
 
 }

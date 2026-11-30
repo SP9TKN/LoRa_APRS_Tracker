@@ -8,6 +8,8 @@
  * This file is part of LoRa APRS Tracker (GPL-3.0-or-later).
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
+#include "save_core.h"              // 22.11: rdzen zapisu w tle
 #include "info_screen.h"           // 14.11: strona INFO (klawisz ?)
 #include <Arduino.h>
 #include "board_pinout.h"
@@ -76,6 +78,7 @@ namespace SPECTRUM_Utils {
     bool        active   = false;
     bool        uiDirty  = false;
     Screen      screen   = SCR_SPEC;
+    bool textEntry() { return screen == SCR_FREQ; }                                // 29.11: Kulka "tylko pisanie"
     Screen      freqBack = SCR_SPEC;
     String      statusMsg;
     String      statusShown;                // komunikat na dole: po 3 s wraca legenda klawiszy (11.11)
@@ -792,10 +795,10 @@ namespace SPECTRUM_Utils {
         txt(10, 207, "15 s", C_DIM, 0);
         txt(44, 207, toneMode == 0 ? "BIP: szybciej = silniejszy sygnal" : "TON: wyzej = silniejszy sygnal", C_DIM, 0);
         #ifdef HAS_MAP
-            drawBottom2("^/v strojenie E/R SQL J/K ATT T dzwiek L/Y lis",
+            drawBottom2("^/v strojenie A/D SQL J/K ATT T dzwiek L/Y lis",
                         "G krok B pasmo F czest ENT szczyt Z 0dB M mapa Q wroc");
         #else
-            drawBottom2("^/v strojenie E/R SQL J/K ATT T dzwiek L/Y lis",
+            drawBottom2("^/v strojenie A/D SQL J/K ATT T dzwiek L/Y lis",
                         "G krok B pasmo F czest ENTER szczyt Z 0dB Q wroc");
         #endif
     }
@@ -919,7 +922,7 @@ namespace SPECTRUM_Utils {
         else if (scPause) st = "PAUZA - kanal " + String(chSel + 1);
         else st = "skanuje...";
         txt(2, 205, st + "   SQL " + String(scSql) + " dBm", chLock >= 0 ? C_ACT : C_DIM, 0);
-        drawBottom2("^/v kanal SPACJA pauza K/L SQL Z pomin B pasmo",
+        drawBottom2("^/v kanal SPACJA pauza A/D SQL Z pomin B pasmo",
                     ">/ENTER miernik  R Radio70  N lista  Q wroc");
     }
 
@@ -957,7 +960,7 @@ namespace SPECTRUM_Utils {
             txt(4, y, fmtMHz(d.hz, 4) + " MHz  " + dbm(d.lvl2 / 2.0f) + " dBm  " + ago(d.seen) + " temu",
                 live ? 0xF800 : C_TEXT, 0);
         }
-        drawBottom2("^/v wybor K/L SQL B pasmo >/ENTER miernik N lista",
+        drawBottom2("^/v wybor A/D SQL B pasmo >/ENTER miernik N lista",
                     "G sonda (RS41/M20/M10/DFM)  R Radio70  Q wroc");
     }
 
@@ -3390,18 +3393,8 @@ namespace SPECTRUM_Utils {
     // 17.11: lista 500 = ~156 KB - jeden f.write() tej wielkosci SPIFFS odrzucal (BLAD po 1,4 s); paczki 2 KB, a w tle
     // z przerwa 8 ms (flash wstrzymuje tez drugi rdzen - ekran i klawisze)
     bool ismWriteBuf(bool slow = false) {           // do /ism.tmp, potem podmiana
-        File f = SPIFFS.open(ISM_TMP, FILE_WRITE);
-        if (!f) return false;
-        bool ok = true;
-        ismWrote = 0;
-        for (size_t o = 0; o < ismSaveLen && ok; o += 2048) {
-            const size_t c = ismSaveLen - o < 2048 ? ismSaveLen - o : 2048;
-            const size_t w = f.write(ismSaveBuf + o, c);
-            ismWrote += w;
-            ok = w == c;
-            if (slow) vTaskDelay(pdMS_TO_TICKS(8));
-        }
-        f.close();
+        const bool ok = fsWriteChecked(SPIFFS, ISM_TMP, ismSaveBuf, ismSaveLen, 3, nullptr, slow ? 8 : 0);   // 23.11
+        ismWrote = ok ? ismSaveLen : fsSizeOf(SPIFFS, ISM_TMP);
         if (!ok) {
             SPIFFS.remove(ISM_TMP);
             return false;
@@ -3437,7 +3430,7 @@ namespace SPECTRUM_Utils {
         ismDirty   = false;
         ismSaveMs  = millis();
         ismSaving  = true;                          // nasluch konczy porcje i czeka (flash)
-        if (!sync && xTaskCreatePinnedToCore(ismSaveTaskFn, "ismsave", 6144, nullptr, 1, nullptr, 0) == pdPASS) return;
+        if (!sync && xTaskCreatePinnedToCore(ismSaveTaskFn, "ismsave", 6144, nullptr, 1, nullptr, g_saveCore) == pdPASS) return;
         const uint32_t t0 = millis();
         bool ok = ismWriteBuf();
         if (!ok) ismDirty = true;
@@ -4073,6 +4066,12 @@ namespace SPECTRUM_Utils {
             return;
         }
         if (k == 'p' || k == 'P') {                 // POGODA <-> lista urzadzen
+            // 23.11 (uzytkownik): z listy / szczegolow pogoda otwiera sie na TYM czujniku (nie na pierwszym z listy);
+            // zaznaczone urzadzenie bez pogody (np. dzwonek) = ostatni czujnik z widoku pogody
+            if (!ismWx && ismSel >= 0 && ismSel < ismCount && ismMsgs[ismSel].wx) {
+                strncpy(ismWxKey, ismMsgs[ismSel].key, sizeof(ismWxKey) - 1);
+                ismWxKey[sizeof(ismWxKey) - 1] = 0;
+            }
             ismWx = !ismWx;
             ismDetail = false;
             return;
@@ -5118,6 +5117,15 @@ namespace SPECTRUM_Utils {
         }
         if (k == 'q' || k == 'Q') k = 27;       // 14.11: Q = wstecz na kazdym ekranie WIDMO (blokada: E/R)
         if (k != 13 && k != 27 && k != 8) statusMsg = "";
+        // 21.11 (uzytkownik): SQL na A/D jak w APRS 2m i Radio70 - A wyzej, D nizej (przed zamiana WASD na strzalki;
+        // kulka lewo/prawo bez zmian). Skaner/lista: prog dBm, miernik: margines nad szumem.
+        if ((screen == SCR_SCAN || screen == SCR_METER) && (k == 'a' || k == 'A' || k == 'd' || k == 'D')) {
+            const bool up = k == 'a' || k == 'A';
+            if (screen == SCR_SCAN) scSql = up ? (scSql + 2 > -40 ? -40 : scSql + 2) : (scSql - 2 < -135 ? -135 : scSql - 2);
+            else mMargin = up ? (mMargin + 2 > 40 ? 40 : mMargin + 2) : (mMargin - 2 < 2 ? 2 : mMargin - 2);
+            uiDirty = true;
+            return;
+        }
         k = wasd(k);
         switch (screen) {
             case SCR_SPEC:  keySpec(k); break;

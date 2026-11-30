@@ -2,16 +2,20 @@
  * odebrane przez LoRa - SP9TKN 2026, T-Deck Plus.
  *
  * Mapa nie przejmuje radia: tracker dalej odbiera i nadaje APRS, mapa tylko rysuje ekran (jak ekran GLOS).
- * Partycja "mapa" (0x400000, 4 MB) jest za partycjami ustawien - wgranie mapy i nowej tablicy partycji nie
- * rusza NVS ani SPIFFS (ustawienia zostaja).
+ * Partycja "mapa" jest ostatnia (22.11: 0x6C0000, 9,25 MB; wczesniej 0x400000, 12 MB) - adres z tablicy partycji.
  *
  * Format mapy "TDMAP01": naglowek 64 B, dla 2 poziomow (przeglad / szczegoly) siatka kafli z indeksem, w kaflu
  * rekordy: linia (klasa < 0x80, n, punkty u16 x/y w ulamku kafla) albo miejscowosc (0x80|klasa, x, y, nazwa).
+ * "TDMAP02": + poziom 2 (drogi lokalne regionu, naglowek 128 B). "TDMAP03" (22.11, narzedzia/mapa_tdmap03.py):
+ * jak TDMAP02, ale linia = klasa, L (varint: bajty do konca rekordu), x0, y0 (varint) i roznice (zigzag varint)
+ * we wspolrzednych skwantowanych o przesuniecie poziomu (naglowek pod 88); ta sama tresc, ok. 81 % miejsca.
  * Dane: (c) OpenStreetMap contributors, ODbL.
  *
  * This file is part of LoRa APRS Tracker (GPL-3.0-or-later).
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
+#include <esp_timer.h>
 #include <Arduino.h>
 #include "board_pinout.h"
 
@@ -32,9 +36,21 @@
 #include "display.h"
 #include "keyboard_utils.h"
 #include "utils.h"                  // 15.11: czas UTC / PL
+#include "aprs_sym.h"               // 21.11: graficzne symbole APRS (lista LoRa, szczegoly)
+#include "save_core.h"              // 22.11: rdzen zapisu w tle
+#include "configuration.h"          // 21.11: czestotliwosc LoRa w naglowku listy
+#ifdef HAS_ROUTES
+    #include "route_utils.h"        // 29.11: TRASY (lista, odtwarzanie, nawigacja po trasie)
+#endif
 #include "board_pinout.h"
 #ifdef HAS_GPSINFO
     #include "gpsinfo_utils.h"         // 17.11: satelity w pasku mapy
+#endif
+#ifdef HAS_MESH
+    #include "mesh_utils.h"            // 20.11: mapa wezlow Meshtastic / MeshCore
+    #ifdef HAS_APRS2
+        #include "aprs2_utils.h"       // 21.11: mapa stacji APRS 2 m (ta sama warstwa)
+    #endif
 #endif
 
 extern TinyGPSPlus      gps;
@@ -43,6 +59,7 @@ extern int              menuDisplay;
 extern uint32_t         menuTime;
 extern uint32_t         refreshDisplayTime;
 extern uint32_t         popupUntilMs;
+extern LoraType*        currentLoRaType;
 
 namespace MAP_Utils {
 
@@ -56,6 +73,26 @@ namespace MAP_Utils {
     uint32_t    statusMs = 0;
 
     Adafruit_GFX& g() { return TFTCANVAS_Utils::gfx(); }
+
+    // 21.11: mapa APRS 2m przy wlaczonym silniku Radio70 - wspolna szyna SPI (radio + ekran) jest w zadaniu radia,
+    // wiec obraz i polecenia ST7789 ida przez modul (haki); zerowane przy kazdym wyjsciu z mapy
+    void (*scrHookPush)(int x, int y, int w, int h) = nullptr;
+    void (*scrHookInv)() = nullptr;
+
+    void scrPush() {
+        if (scrHookPush) scrHookPush(0, 0, 320, 240);
+        else TFTCANVAS_Utils::push();
+    }
+
+    void scrPushRegion(int x, int y, int w, int h) {
+        if (scrHookPush) scrHookPush(x, y, w, h);
+        else TFTCANVAS_Utils::pushRegion(x, y, w, h);
+    }
+
+    void scrInvalidate() {
+        if (scrHookInv) scrHookInv();
+        else TFTCANVAS_Utils::invalidate();
+    }
 
     void txt(int x, int y, const String& s, uint16_t col) {     // mala czcionka 6x8, y = gora
         TFTCANVAS_Utils::fontSmall();
@@ -118,11 +155,26 @@ namespace MAP_Utils {
     MapHdr          hdr;
     Level2Hdr       lv2;
     bool            hasLv2   = false;
+    bool            v3       = false;   // 22.11: TDMAP03 - punkty jako roznice (varint)
+    uint8_t         mapSh[3] = {0, 0, 0};   // przesuniecie kwantyzacji poziomow 0, 1, 2 (TDMAP03)
     uint32_t        hdrLen   = 64;
     int8_t          mapState = -1;      // -1 nie sprawdzana, 0 brak / uszkodzona, 1 dobra
     String          mapErr;
 
     inline uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }       // bajtami: flash bez wyrownania
+    inline uint32_t rdV(const uint8_t*& p) {        // 22.11 TDMAP03: liczba o zmiennej dlugosci (7 bitow na bajt)
+        uint32_t v = 0;
+        for (int s = 0; s < 35; s += 7) {
+            const uint8_t b = *p++;
+            v |= (uint32_t)(b & 0x7F) << s;
+            if (!(b & 0x80)) break;
+        }
+        return v;
+    }
+    inline int32_t rdZ(const uint8_t*& p) {         // roznica ze znakiem (zigzag)
+        const uint32_t v = rdV(p);
+        return (int32_t)(v >> 1) ^ -(int32_t)(v & 1);
+    }
     inline uint32_t rd32(const uint8_t* p) {
         return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
     }
@@ -152,15 +204,26 @@ namespace MAP_Utils {
             return;
         }
         if (esp_partition_read(part, 0, &hdr, sizeof(hdr)) != ESP_OK ||
-            (memcmp(hdr.magic, "TDMAP01", 8) != 0 && memcmp(hdr.magic, "TDMAP02", 8) != 0)) {
-            mapErr = "Brak mapy: wgraj mapa.bin pod adres 0x400000";
+            (memcmp(hdr.magic, "TDMAP01", 8) != 0 && memcmp(hdr.magic, "TDMAP02", 8) != 0 &&
+             memcmp(hdr.magic, "TDMAP03", 8) != 0)) {
+            mapErr = "Brak mapy: wgraj mapa.bin pod 0x" + String((unsigned long)part->address, HEX);
             return;
         }
-        hasLv2 = memcmp(hdr.magic, "TDMAP02", 8) == 0;              // 14.11: + drogi lokalne regionu
+        v3 = memcmp(hdr.magic, "TDMAP03", 8) == 0;                  // 22.11: punkty jako roznice
+        hasLv2 = v3 || memcmp(hdr.magic, "TDMAP02", 8) == 0;        // 14.11: + drogi lokalne regionu
         hdrLen = hasLv2 ? 128 : sizeof(hdr);
         if (hasLv2 && esp_partition_read(part, sizeof(hdr), &lv2, sizeof(lv2)) != ESP_OK) {
             mapErr = "Mapa uszkodzona (naglowek)";
             return;
+        }
+        if (v3) {
+            uint8_t ex[4];
+            if (esp_partition_read(part, 88, ex, sizeof(ex)) != ESP_OK || ex[3] != 1 || ex[0] > 15 || ex[1] > 15 || ex[2] > 15) {
+                mapErr = "Mapa: nieznana wersja zapisu TDMAP03";
+                return;
+            }
+            memcpy(mapSh, ex, 3);
+            if (!lv2.nx || !lv2.ny) hasLv2 = false;                 // mapa bez drog lokalnych
         }
         if (hdr.total < hdrLen || hdr.total > part->size) {
             mapErr = "Mapa uszkodzona (rozmiar)";
@@ -182,7 +245,7 @@ namespace MAP_Utils {
         if (!known) {
             TFTCANVAS_Utils::clear();
             txt(10, 100, "Sprawdzam mape (tylko raz po wgraniu)...", 0xFFFF);
-            TFTCANVAS_Utils::push();
+            scrPush();
             uint32_t c = crc32((const uint8_t*)ptr + hdrLen, hdr.total - hdrLen);
             if (c != hdr.crc) {
                 spi_flash_munmap(h);
@@ -206,7 +269,22 @@ namespace MAP_Utils {
 
     const int   MAP_H = 216, CX = 160, CY = 118;    // obszar mapy 0..215 (pod paskiem stacji 0..21)
     int         sel = -1;               // wybrana stacja (N/B, dotyk), -1 = brak
-    int topH() { return 22; }           // pasek gorny: 2 wiersze (uzytkownik 14.11)
+    // 29.11 (uzytkownik): TRASY i NAWIGACJA 2D - "z mozliwoscia polnocy u gory i adaptacyjnej polnocy"
+    bool        trs = false;            // ekrany TRASY (lista / szczegoly / nazwa) - route_utils
+    bool        trsPop = false;
+    bool        routeOn = false;        // trasa z TRASY na zwyklej mapie (M)
+    bool        navFromTrs = false;     // Q z mapy trasy / nawigacji wraca do TRASY
+    uint8_t     navMode = 0;            // 0 brak, 1 na zywo (GPS), 2 odtwarzanie trasy
+    bool        navRoute = false;       // na zywo po wybranej trasie (postep)
+    int8_t      navOri = -1;            // 0 polnoc u gory, 1 adaptacyjna (NVS mapa/nori), -1 nie wczytane
+    float       navHdg = 0;             // obrot mapy [st.] (wygladzony kurs)
+    bool        navHdgOk = false;
+    float       navPrevMpp = 0;
+    double      navDist = 0, navLa = 0, navLo = 0;
+    bool        navHave = false;
+    uint32_t    navT0 = 0;
+    float       navVmax = 0;
+    int topH() { return navMode ? 32 : 22; }    // pasek gorny: 2 wiersze (uzytkownik 14.11); nawigacja: duze cyfry
     double      cLat = 52.0, cLon = 19.0;
     float       mpp  = 2048.0f;                     // metry na piksel (2 ... 4096, co 2x)
     bool        follow = true;                      // srodek na mojej pozycji
@@ -216,6 +294,47 @@ namespace MAP_Utils {
     void setScale() {
         ky = 111132.0f / mpp;
         kx = 111320.0f * cosf((float)cLat * DEG_TO_RAD) / mpp;
+    }
+
+    // 29.11: obrot mapy wokol (CX, CYv) - mapa obrocona o kurs (kierunek jazdy u gory); bez obrotu rotC = 1, rotS = 0
+    // i CYv = CY (jak dotad). Wszystkie punkty mapy w nawigacji przez proj().
+    bool        rotOn = false;
+    float       rotC = 1.0f, rotS = 0.0f, rotDeg = 0.0f;
+    int         CYv = CY;
+
+    inline void proj(double lat, double lon, float& x, float& y) {
+        const float e = (float)((lon - cLon) * kx), n = (float)((lat - cLat) * ky);
+        if (!rotOn) {
+            x = CX + e;
+            y = CYv - n;
+            return;
+        }
+        x = CX + e * rotC - n * rotS;
+        y = CYv - (e * rotS + n * rotC);
+    }
+
+    void viewBounds(double& latMin, double& latMax, double& lonMin, double& lonMax) {   // obszar ekranu w stopniach
+        if (!rotOn) {
+            latMax = cLat + CYv / ky;
+            latMin = cLat - (MAP_H - CYv) / ky;
+            lonMin = cLon - CX / kx;
+            lonMax = cLon + (320 - CX) / kx;
+            return;
+        }
+        const float cxs[4] = {0, 319, 0, 319}, cys[4] = {0, 0, (float)(MAP_H - 1), (float)(MAP_H - 1)};
+        float e0 = 1e9f, e1 = -1e9f, n0 = 1e9f, n1 = -1e9f;
+        for (int k = 0; k < 4; k++) {                   // naroznik ekranu -> uklad swiata (obrot o -kurs)
+            const float sx = cxs[k] - CX, sy = CYv - cys[k];
+            const float e = sx * rotC + sy * rotS, n = -sx * rotS + sy * rotC;
+            if (e < e0) e0 = e;
+            if (e > e1) e1 = e;
+            if (n < n0) n0 = n;
+            if (n > n1) n1 = n;
+        }
+        latMin = cLat + n0 / ky;
+        latMax = cLat + n1 / ky;
+        lonMin = cLon + e0 / kx;
+        lonMax = cLon + e1 / kx;
     }
 
     bool ownPos(double& lat, double& lon) {
@@ -237,12 +356,39 @@ namespace MAP_Utils {
 
     void dashLine(int x0, int y0, int x1, int y1, uint16_t col, uint8_t on, uint8_t per) {   // on pikseli z per
         int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1, err = dx + dy;
+        uint16_t* fb = TFTCANVAS_Utils::frame();               // 23.11: prosto do bufora (jak fastLine)
+        const uint16_t cs = (uint16_t)((col >> 8) | (col << 8));
         while (true) {
-            if ((dashN++ % per) < on) g().drawPixel(x0, y0, col);
+            if ((dashN++ % per) < on) {
+                if (fb && (unsigned)x0 < 320u && (unsigned)y0 < (unsigned)MAP_H) fb[y0 * 320 + x0] = cs;
+                else g().drawPixel(x0, y0, col);
+            }
             if (x0 == x1 && y0 == y1) break;
             int e2 = 2 * err;
             if (e2 >= dy) { err += dy; x0 += sx; }
             if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+    }
+
+    // 23.11 (uzytkownik: przyspieszyc mape): linia 1 px Bresenhamem prosto do bufora ekranu (bajty zamienione jak w
+    // sprite) zamiast drawPixel GFX (wywolanie wirtualne + sprawdzanie granic na kazdy piksel); punkty juz przyciete
+    inline uint16_t swp(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
+    void fastLine(int x0, int y0, int x1, int y1, uint16_t col) {
+        uint16_t* fb = TFTCANVAS_Utils::frame();
+        if (!fb || x0 < 0 || x1 < 0 || y0 < 0 || y1 < 0 || x0 > 319 || x1 > 319 || y0 >= MAP_H || y1 >= MAP_H) {
+            g().drawLine(x0, y0, x1, y1, col);
+            return;
+        }
+        const uint16_t cs = swp(col);
+        const int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 320 : -320;
+        int err = dx + dy, n = dx > -dy ? dx : -dy;
+        uint16_t* q = fb + y0 * 320 + x0;
+        for (;;) {
+            *q = cs;
+            if (n-- <= 0) break;
+            const int e2 = 2 * err;
+            if (e2 >= dy) { err += dy; q += sx; }
+            if (e2 <= dx) { err += dx; q += sy; }
         }
     }
 
@@ -267,7 +413,7 @@ namespace MAP_Utils {
             return;
         }
         if (w <= 1) {
-            g().drawLine(ix0, iy0, ix1, iy1, col);
+            fastLine(ix0, iy0, ix1, iy1, col);
             return;
         }
         const bool hor = abs(ix1 - ix0) > abs(iy1 - iy0);     // 16.11: dowolna grubosc (moj slad 2-3 px + obwodka)
@@ -291,6 +437,7 @@ namespace MAP_Utils {
     // 17.11 (uzytkownik: "rob tryb dzienny"): T na mapie = jasne tlo i wlasna paleta (wyrazna w sloncu); osobny kontrast
     // (H slabiej / J mocniej: w dzien linie jasniejsze / ciemniejsze). Stacje, slady i moj slad bez zmian (czarne obwodki).
     bool            mapDay = false;
+    bool            meshShow = true;                    // 20.11: wezly mesh tez na zwyklej mapie (E, NVS "mapa"/"msh")
     int             mapLevelD = 100;
     const uint16_t  DAY_BG = 0xFFFF;
     //                          jezioro rzeka   brzeg   kolej   woj.    kraj.   ekspr.  autostr. granica powiat. ulica  polna   sciezka chodnik
@@ -343,9 +490,9 @@ namespace MAP_Utils {
         return true;
     }
 
-    void drawLevel(uint32_t idxOff, double lat0, double lon0, double dlat, double dlon, int nx, int ny) {
-        const double latMax = cLat + CY / ky, latMin = cLat - (MAP_H - CY) / ky;
-        const double lonMin = cLon - CX / kx, lonMax = cLon + (320 - CX) / kx;
+    void drawLevel(uint32_t idxOff, double lat0, double lon0, double dlat, double dlon, int nx, int ny, uint8_t sh) {
+        double latMin, latMax, lonMin, lonMax;
+        viewBounds(latMin, latMax, lonMin, lonMax);     // 29.11: przy obrocie obwiednia obroconego ekranu
         int ty0 = (int)floor((latMin - lat0) / dlat), ty1 = (int)floor((latMax - lat0) / dlat);
         int tx0 = (int)floor((lonMin - lon0) / dlon), tx1 = (int)floor((lonMax - lon0) / dlon);
         if (ty1 < 0 || tx1 < 0 || ty0 >= ny || tx0 >= nx) return;
@@ -361,31 +508,66 @@ namespace MAP_Utils {
                 if (a >= b || b > hdr.total) continue;
                 const uint8_t* p = mapBase + a;
                 const uint8_t* e = mapBase + b;
-                const float sx0 = CX + (float)((lon0 + tx * dlon - cLon) * kx), fx = (float)(dlon * kx / 65535.0);
-                const float sy0 = CY - (float)((lat0 + ty * dlat - cLat) * ky), fy = (float)(dlat * ky / 65535.0);
+                const float fx = (float)(dlon * kx / 65535.0), fy = (float)(dlat * ky / 65535.0);
+                const float ex0 = (float)((lon0 + tx * dlon - cLon) * kx), ny0 = (float)((lat0 + ty * dlat - cLat) * ky);
+                // 29.11: punkt kafla = a0 + u * ax + v * ay (obrot w nawigacji; bez obrotu dokladnie jak dawniej)
+                const float axo = CX + ex0 * rotC - ny0 * rotS, axx = fx * rotC, axy = -fy * rotS;
+                const float ayo = CYv - (ex0 * rotS + ny0 * rotC), ayx = -fx * rotS, ayy = -fy * rotC;
                 while (p < e) {
                     uint8_t c = p[0];
                     if (c & 0x80) {                     // miejscowosc (zbierana, rysowana po liniach)
                         uint8_t cls = c & 0x7F, len = p[5];
                         if (cls < 4 && mpp <= PMAX[cls] && plN < PL_MAX) {
-                            float x = sx0 + rd16(p + 1) * fx, y = sy0 - rd16(p + 3) * fy;
-                            if (x >= 0 && x < 320 && y >= 22 && y < MAP_H) pl[plN++] = {(int16_t)x, (int16_t)y, cls, len, p + 6};
+                            const float ux = rd16(p + 1), uy = rd16(p + 3);
+                            const float x = axo + ux * axx + uy * axy, y = ayo + ux * ayx + uy * ayy;
+                            if (x >= 0 && x < 320 && y >= topH() && y < MAP_H) pl[plN++] = {(int16_t)x, (int16_t)y, cls, len, p + 6};
                         }
                         p += 6 + len;
+                        continue;
+                    }
+                    if (v3) {                           // 22.11 TDMAP03: dlugosc rekordu, punkt, roznice
+                        const uint8_t* q = p + 1;
+                        const uint32_t L = rdV(q);
+                        const uint8_t* re = q + L;
+                        p = re;
+                        if (c > 13 || mpp > LMAX[c] || re > e) continue;     // klasa pominieta: skok bez czytania
+                        const float S = (float)(1 << sh);
+                        const float bxx = axx * S, bxy = axy * S, byx = ayx * S, byy = ayy * S;
+                        int32_t qx = (int32_t)rdV(q), qy = (int32_t)rdV(q);
+                        float px = axo + qx * bxx + qy * bxy, py = ayo + qx * byx + qy * byy;
+                        int lx = (int)px, ly = (int)py;
+                        dashN = 0;
+                        const uint16_t col = dimC(mapDay ? LCOL_D[c] : LCOL[c]);   // 23.11: raz na linie
+                        while (q < re) {
+                            const uint8_t b0 = q[0], b1 = q[1];
+                            if (!((b0 | b1) & 0x80)) {      // 23.11: obie roznice 1-bajtowe (najczesciej) - bez petli
+                                qx += (int32_t)(b0 >> 1) ^ -(int32_t)(b0 & 1);
+                                qy += (int32_t)(b1 >> 1) ^ -(int32_t)(b1 & 1);
+                                q += 2;
+                            } else {
+                                qx += rdZ(q);
+                                qy += rdZ(q);
+                            }
+                            const float x = axo + qx * bxx + qy * bxy, y = ayo + qx * byx + qy * byy;
+                            if ((int)x == lx && (int)y == ly && q < re) continue;   // ten sam piksel: pomin (ostatni rysuj)
+                            line(px, py, x, y, col, LW[c], LDASH[c]);
+                            px = x; py = y; lx = (int)x; ly = (int)y;
+                        }
                         continue;
                     }
                     uint16_t n = rd16(p + 1);
                     const uint8_t* q = p + 3;
                     p = q + 4 * (uint32_t)n;
                     if (c > 13 || mpp > LMAX[c] || p > e) continue;
-                    float px = sx0 + rd16(q) * fx, py = sy0 - rd16(q + 2) * fy;
+                    float px = axo + rd16(q) * axx + rd16(q + 2) * axy, py = ayo + rd16(q) * ayx + rd16(q + 2) * ayy;
                     int lx = (int)px, ly = (int)py;
                     dashN = 0;
+                    const uint16_t col = dimC(mapDay ? LCOL_D[c] : LCOL[c]);       // 23.11: raz na linie
                     for (uint16_t i = 1; i < n; i++) {
                         q += 4;
-                        float x = sx0 + rd16(q) * fx, y = sy0 - rd16(q + 2) * fy;
+                        float x = axo + rd16(q) * axx + rd16(q + 2) * axy, y = ayo + rd16(q) * ayx + rd16(q + 2) * ayy;
                         if ((int)x == lx && (int)y == ly && i + 1 < n) continue;     // ten sam piksel: pomin
-                        line(px, py, x, y, dimC(mapDay ? LCOL_D[c] : LCOL[c]), LW[c], LDASH[c]);
+                        line(px, py, x, y, col, LW[c], LDASH[c]);
                         px = x; py = y; lx = (int)x; ly = (int)y;
                     }
                 }
@@ -434,6 +616,7 @@ namespace MAP_Utils {
                 uint32_t idxOff;
                 double la0, lo0, dla, dlo;
                 int nx, ny;
+                const uint8_t sh = mapSh[lvl == 0 ? 2 : 1];
                 if (lvl == 0) {                         // drogi lokalne regionu (TDMAP02)
                     if (!hasLv2) continue;
                     idxOff = lv2.idx;
@@ -474,6 +657,28 @@ namespace MAP_Utils {
                             const uint8_t c = p[0];
                             if (c & 0x80) {             // miejscowosc - w grze bez napisow
                                 p += 6 + p[5];
+                                continue;
+                            }
+                            if (v3) {                   // 22.11 TDMAP03
+                                const uint8_t* q = p + 1;
+                                const uint32_t L = rdV(q);
+                                const uint8_t* re = q + L;
+                                p = re;
+                                if (re > e || c > 13 || !wcls[c]) continue;
+                                if (PASS[pass][0] != c && PASS[pass][1] != c && PASS[pass][2] != c) continue;
+                                const float r = wcls[c] * 0.5f;
+                                const uint16_t col = (uint16_t)((ccls[c] >> 8) | (ccls[c] << 8));
+                                const double gx = fx * (double)(1 << sh), gy = fy * (double)(1 << sh);
+                                int32_t qx = (int32_t)rdV(q), qy = (int32_t)rdV(q);
+                                float px = (float)(sx0 + qx * gx), py = (float)(sy0 - qy * gy);
+                                while (q < re) {
+                                    qx += rdZ(q);
+                                    qy += rdZ(q);
+                                    const float x = (float)(sx0 + qx * gx), y = (float)(sy0 - qy * gy);
+                                    gThick(buf, W, H, px, py, x, y, r, col);
+                                    px = x;
+                                    py = y;
+                                }
                                 continue;
                             }
                             const uint16_t n = rd16(p + 1);
@@ -540,7 +745,13 @@ namespace MAP_Utils {
                     while (p < e) {
                         const uint8_t c = p[0];
                         if (!(c & 0x80)) {              // linia: pomin
-                            p += 3 + 4 * (uint32_t)rd16(p + 1);
+                            if (v3) {                   // 22.11 TDMAP03: dlugosc rekordu
+                                const uint8_t* q = p + 1;
+                                const uint32_t L = rdV(q);
+                                p = q + L;
+                            } else {
+                                p += 3 + 4 * (uint32_t)rd16(p + 1);
+                            }
                             continue;
                         }
                         const uint8_t cls = c & 0x7F, len = p[5];
@@ -577,9 +788,10 @@ namespace MAP_Utils {
 
     void drawMapData() {
         if (hasLv2 && mpp <= LV2_MAX)                   // drogi lokalne regionu pod drogami glownymi
-            drawLevel(lv2.idx, lv2.lat0 * 1e-5, lv2.lon0 * 1e-5, lv2.dlat * 1e-5, lv2.dlon * 1e-5, lv2.nx, lv2.ny);
-        const LevelHdr& L = hdr.lv[mpp <= 128.0f ? 1 : 0];
-        drawLevel(L.idx, hdr.lat0 * 1e-5, hdr.lon0 * 1e-5, L.dlat * 1e-5, L.dlon * 1e-5, L.nx, L.ny);
+            drawLevel(lv2.idx, lv2.lat0 * 1e-5, lv2.lon0 * 1e-5, lv2.dlat * 1e-5, lv2.dlon * 1e-5, lv2.nx, lv2.ny, mapSh[2]);
+        const int li = mpp <= 128.0f ? 1 : 0;
+        const LevelHdr& L = hdr.lv[li];
+        drawLevel(L.idx, hdr.lat0 * 1e-5, hdr.lon0 * 1e-5, L.dlat * 1e-5, L.dlon * 1e-5, L.nx, L.ny, mapSh[li]);
     }
 
     // ------------------------------------------------------------------ stacje APRS
@@ -608,7 +820,10 @@ namespace MAP_Utils {
         uint16_t cnt;                   // 17.11: ramek z pozycja
         int16_t  snr10, alt;            // 17.11: SNR x10 [dB], wysokosc [m]
         char     raw[180];              // 17.11: ostatnia ramka w calosci (ekran P: sciezka i wszystko)
+        char     sym[2];                // 21.11: tablica + kod symbolu APRS (bajty wyrownania - rozmiar bez zmian;
+                                        // {0,0} = nie sprawdzony: wtedy z ramki raw, {1,0} = brak symbolu)
     };
+    static_assert(sizeof(Station) == 788, "Station: plik ver 3 i pamiec bez zmian");
     struct StationV2 {                  // /stacje.bin ver 2 (do 16.11) - wczytanie po aktualizacji
         char     call[10];
         float    lat, lon;
@@ -629,7 +844,17 @@ namespace MAP_Utils {
     uint32_t    opBase = 0;             // czas pracy z poprzednich wlaczen [s] (NVS mapa/op)
     uint32_t    opSavedMs = 0;
 
-    uint32_t opNow() { return opBase + millis() / 1000; }
+    // 21.11 (ocena stabilnosci): millis() przekreca sie po 49,7 dnia - czas pracy cofalby sie o 49,7 dnia (wieki stacji
+    // i wezlow "0s", znikanie stacji). Licznik 64-bit od startu (esp_timer) nie przekreca sie.
+    uint32_t opNow() { return opBase + (uint32_t)(esp_timer_get_time() / 1000000LL); }
+
+    // 20.11 noc: czas pracy zapisywany co 5 min, a listy (MESH, stacje) czesciej - po wgraniu / zaniku zasilania
+    // "ostatnio slyszany" bywal przed zegarem i lista pokazywala wiek "0s" do 5 min. Dociagniecie bazy do zapisanych
+    // zdarzen (bezpiecznik 15 min: uszkodzony zapis nie przestawi zegara).
+    void opAtLeast(uint32_t v, uint32_t maxJump) {
+        const uint32_t o = opNow();
+        if (v > o && v - o <= maxJump) opBase += v - o;
+    }
 
     void opLoad() {
         Preferences p;
@@ -640,6 +865,7 @@ namespace MAP_Utils {
         mapLevelD = p.getUChar("kontrD", 100);      // 17.11: tryb dzienny (T) i jego kontrast
         if (mapLevelD < 20 || mapLevelD > 200) mapLevelD = 100;
         mapDay = p.getBool("dzien", false);
+        meshShow = p.getBool("msh", true);
         p.end();
     }
 
@@ -649,6 +875,7 @@ namespace MAP_Utils {
         p.putUChar("kontr", (uint8_t)mapLevel);
         p.putUChar("kontrD", (uint8_t)mapLevelD);
         p.putBool("dzien", mapDay);
+        p.putBool("msh", meshShow);
         p.end();
     }
 
@@ -735,15 +962,7 @@ namespace MAP_Utils {
     }
 
     bool stWrite(const uint8_t* img, size_t n, bool slow) {    // slow = w tle: paczki 2 KB, 8 ms przerwy (ekran, klawisze)
-        File f = SPIFFS.open(ST_TMP, FILE_WRITE);
-        if (!f) return false;
-        bool ok = true;
-        for (size_t o = 0; o < n && ok; o += 2048) {
-            const size_t c = n - o < 2048 ? n - o : 2048;
-            ok = f.write(img + o, c) == c;
-            if (slow) vTaskDelay(pdMS_TO_TICKS(8));
-        }
-        f.close();
+        const bool ok = fsWriteChecked(SPIFFS, ST_TMP, img, n, 3, nullptr, slow ? 8 : 0);   // 23.11: z kontrola rozmiaru
         if (!ok) {
             SPIFFS.remove(ST_TMP);
             return false;
@@ -771,7 +990,7 @@ namespace MAP_Utils {
         stDirty  = false;
         stSaveMs = millis();
         stSaving = true;
-        if (background && xTaskCreatePinnedToCore(stSaveTaskFn, "stsave", 4096, nullptr, 1, nullptr, 0) == pdPASS) return;
+        if (background && xTaskCreatePinnedToCore(stSaveTaskFn, "stsave", 4096, nullptr, 1, nullptr, g_saveCore) == pdPASS) return;
         if (!stWrite(stImg, stImgLen, false)) stDirty = true;
         stSaving = false;
     }
@@ -841,6 +1060,10 @@ namespace MAP_Utils {
             st[stN++] = s;
         }
         f.close();
+        uint32_t mx = 0;                                // 20.11: czas pracy nie za ostatnia ramka sprzed restartu
+        for (int i = 0; i < stN; i++)
+            if (st[i].op > mx) mx = st[i].op;
+        opAtLeast(mx);
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "stacje z pamieci: %d", stN);
     }
 
@@ -944,6 +1167,8 @@ namespace MAP_Utils {
         st[i].snr10  = (int16_t)lroundf(p.snr * 10.0f);         // 17.11: do ekranu P
         st[i].alt    = (int16_t)constrain(p.altitude, -999, 30000);
         if (st[i].cnt < 65535) st[i].cnt++;
+        st[i].sym[0] = (p.overlay.length() && p.symbol.length()) ? p.overlay[0] : 1;     // 21.11: symbol (ikona listy)
+        st[i].sym[1] = (p.overlay.length() && p.symbol.length()) ? p.symbol[0] : 0;
         {
             uint8_t n = 0;                                      // ostatnia ramka: tylko drukowalne ASCII
             for (unsigned int k = 0; k < raw.length() && n < sizeof(st[i].raw) - 1; k++) {
@@ -1157,11 +1382,8 @@ namespace MAP_Utils {
     uint32_t        segSeq = 0;
 
     bool segStart(int s) {              // nowy plik sladu (drugi zostaje)
-        File f = SPIFFS.open(SEG_FILE[s], FILE_WRITE);
-        if (!f) return false;
         SegHdr h = {{'T', 'D', 'T', 'S'}, 2, (uint16_t)sizeof(TrkPt), ++segSeq};
-        f.write((const uint8_t*)&h, sizeof(h));
-        f.close();
+        if (!fsWriteChecked(SPIFFS, SEG_FILE[s], (const uint8_t*)&h, sizeof(h))) return false;    // 23.11: z kontrola
         segCur   = s;
         segCount = 0;
         return true;
@@ -1172,16 +1394,23 @@ namespace MAP_Utils {
         int k = trkN - (trkUnsaved < trkN ? trkUnsaved : trkN);
         while (k < trkN) {
             if (segCount >= SEG_N || !SPIFFS.exists(SEG_FILE[segCur])) {
-                if (!segStart(segCount >= SEG_N ? 1 - segCur : segCur)) return;
+                if (!segStart(segCount >= SEG_N ? 1 - segCur : segCur)) {
+                    trkUnsaved = trkN - k;              // 23.11: zapisane wczesniej w tej petli juz nie wroca
+                    return;
+                }
             }
-            File f = SPIFFS.open(SEG_FILE[segCur], FILE_APPEND);
-            if (!f) return;
+            MemOut f;                               // 23.11: punkty do PSRAM, dopisanie z kontrola rozmiaru
+            const int k0 = k, c0 = segCount;
             while (k < trkN && segCount < SEG_N) {
                 f.write((const uint8_t*)&trk[(trkHead - trkN + k + trkCap) % trkCap], sizeof(TrkPt));
                 k++;
                 segCount++;
             }
-            f.close();
+            if (!f.append(SPIFFS, SEG_FILE[segCur])) {      // nie weszlo: te punkty przy nastepnym zapisie
+                trkUnsaved = trkN - k0;
+                segCount = c0;
+                return;
+            }
         }
         trkUnsaved = 0;
     }
@@ -1276,23 +1505,29 @@ namespace MAP_Utils {
             if (g && g.size() > 65536) rewrite = true;
             if (g) g.close();
         }
-        File f;
+        // 23.11: kropki do PSRAM, zapis / dopisanie z kontrola rozmiaru; saved = 2 w trakcie (po zapisie 1, po
+        // nieudanym 0 = przy nastepnym zapisie jeszcze raz). W pliku pole saved bez znaczenia (wczytanie ustawia 1).
+        MemOut f;
+        const bool fresh = rewrite || !SPIFFS.exists(TX_FILE);
+        int ni = 0;
+        if (fresh) {
+            TrHdr h = {{'T', 'D', 'T', 'X'}, 1, (uint16_t)sizeof(TxPt)};
+            f.write((const uint8_t*)&h, sizeof(h));
+        }
         for (int k = 0; k < txN; k++) {
             TxPt& t = txp[(txHead - txN + k + txCap) % txCap];
             if (!rewrite && (t.saved || (!all && ageOf(t.op, t.utc) <= 60))) continue;
-            if (!f) {
-                bool fresh = rewrite || !SPIFFS.exists(TX_FILE);
-                f = SPIFFS.open(TX_FILE, fresh ? FILE_WRITE : FILE_APPEND);
-                if (!f) return;
-                if (fresh) {
-                    TrHdr h = {{'T', 'D', 'T', 'X'}, 1, (uint16_t)sizeof(TxPt)};
-                    f.write((const uint8_t*)&h, sizeof(h));
-                }
-            }
-            t.saved = 1;
+            if (!t.saved) t.saved = 2;
             f.write((const uint8_t*)&t, sizeof(TxPt));
+            ni++;
         }
-        if (f) f.close();
+        if (!ni) return;                            // nic nowego (pusty plik nie powstaje, jak dotad)
+        const bool ok = fresh ? f.saveAtomic(SPIFFS, TX_FILE) : f.append(SPIFFS, TX_FILE);
+        for (int k = 0; k < txN; k++) {
+            TxPt& t = txp[(txHead - txN + k + txCap) % txCap];
+            if (t.saved == 2) t.saved = ok ? 1 : 0;
+        }
+        if (!ok) logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "MAPA", "zapis kropek nieudany (%d) - ponowie", ni);
     }
 
     int loadDots() {
@@ -1312,6 +1547,57 @@ namespace MAP_Utils {
         }
         f.close();
         return n;
+    }
+
+    // 30.11 (uzytkownik: "po r k nie kasuje tylko na mapie sie kasuje"): K w TRASY usuwa jeden przejazd - punkty sladu
+    // i kropki moich ramek z jego czasu pracy; pliki sladu zapisane od nowa (reszta sladu zostaje). Wynik: usuniete punkty.
+    int trackDeleteOps(uint32_t op0, uint32_t op1) {
+        if (!trk || !trkN) return 0;
+        TrkPt* tmp = (TrkPt*)bigAlloc((size_t)trkN * sizeof(TrkPt));
+        if (!tmp) return -1;
+        const int start = (trkHead - trkN + trkCap) % trkCap;
+        int kept = 0, removed = 0;
+        for (int i = 0; i < trkN; i++) {
+            const TrkPt& p = trk[(start + i) % trkCap];
+            if (p.op >= op0 && p.op <= op1) removed++;
+            else tmp[kept++] = p;
+        }
+        if (removed) {
+            memcpy(trk, tmp, (size_t)kept * sizeof(TrkPt));
+            trkN = kept;
+            trkHead = kept % trkCap;
+            for (int s = 0; s < 2; s++) SPIFFS.remove(SEG_FILE[s]);   // pliki od nowa: A do 5000 punktow, reszta B
+            segCur = segCount = 0;
+            trkUnsaved = trkN;
+            trackSave();
+        }
+        heap_caps_free(tmp);
+        if (txp && txN) {                               // kropki moich ramek z tego przejazdu (przez kopie - bufor kolowy)
+            TxPt* tt = (TxPt*)bigAlloc((size_t)txN * sizeof(TxPt));
+            if (tt) {
+                const int ts = (txHead - txN + txCap) % txCap;
+                int tk = 0, tr = 0;
+                for (int i = 0; i < txN; i++) {
+                    const TxPt& t = txp[(ts + i) % txCap];
+                    // ramka tuz przed pierwszym / po ostatnim punkcie sladu tez nalezy do przejazdu (2 min; przejazdy
+                    // dzieli >= 15 min)
+                    if (t.op + 120 >= op0 && t.op <= op1 + 120) tr++;
+                    else tt[tk++] = t;
+                }
+                if (tr) {
+                    memcpy(txp, tt, (size_t)tk * sizeof(TxPt));
+                    txN = tk;
+                    txHead = tk % txCap;
+                    selTx = -1;
+                    dotsSave(true, true);
+                }
+                heap_caps_free(tt);
+            }
+        }
+        dirty = true;
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "usuniety przejazd %u..%u: %d pkt sladu, zostalo %d",
+                   (unsigned)op0, (unsigned)op1, removed, trkN);
+        return removed;
     }
 
     void clearMine() {                  // K na mapie (po potwierdzeniu): moj slad i moje ramki, tez pliki
@@ -1383,7 +1669,9 @@ namespace MAP_Utils {
         for (int k = 0; k < txN; k++) {
             int idx = (start + k) % txCap;
             const TxPt& t = txp[idx];
-            int x = (int)lroundf(CX + (float)((t.lo * 1e-6 - cLon) * kx)), y = (int)lroundf(CY - (float)((t.la * 1e-6 - cLat) * ky));
+            float fx_, fy_;
+            proj(t.la * 1e-6, t.lo * 1e-6, fx_, fy_);
+            const int x = (int)lroundf(fx_), y = (int)lroundf(fy_);
             if (x < -4 || x > 323 || y < topH() - 4 || y > MAP_H + 3) continue;
             g().fillCircle(x, y, 3, 0x0000);                        // obwodka (widac na limonkowym sladzie)
             g().fillCircle(x, y, 2, t.echoes ? 0x07E0 : 0xFFFF);    // zielona = echo przez digi, biala = bez echa
@@ -1407,7 +1695,8 @@ namespace MAP_Utils {
             int lx = 0, ly = 0;
             for (int i = 0; i < trkN; i++) {
                 const TrkPt& p = trk[(start + i) % trkCap];
-                float x = CX + (float)((p.lo * 1e-6 - cLon) * kx), y = CY - (float)((p.la * 1e-6 - cLat) * ky);
+                float x, y;
+                proj(p.la * 1e-6, p.lo * 1e-6, x, y);
                 if (i && (int)x == lx && (int)y == ly && i + 1 < trkN) continue;
                 if (i) {                                // odcinek > 1 km = przerwa w GPS (budynek, jazda): bez kreski
                     const TrkPt& q = trk[(start + i - 1) % trkCap];
@@ -1433,6 +1722,7 @@ namespace MAP_Utils {
         o.la = p.la; o.lo = p.lo; o.utc = p.utc;
         o.alt = p.alt; o.spd10 = p.spd10; o.crs = p.crs;
         o.sats = p.sats; o.hdop10 = p.hdop10;
+        o.op = p.op;                            // 29.11: TRASY (podzial na przejazdy, nagrywanie)
         return true;
     }
 
@@ -1573,6 +1863,305 @@ namespace MAP_Utils {
 
     const char* const C8[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 
+    // ------------------------------------------------------------------ SATELITA (21.11): SATELITY -> M
+    bool        satOn = false, satCenter = false, satOnSat = false;
+    double      satQLa = 0, satQLo = 0;
+    double      satLa = 0, satLo = 0;
+    float       satFoot = 0;
+    float       satTla[100], satTlo[100];
+    int         satTn = 0;
+    String      satT1, satT2;
+
+    void satSet(double lat, double lon, float footKm, const float* tla, const float* tlo, int n, const String& l1, const String& l2) {
+        satLa = lat;
+        satLo = lon;
+        satFoot = footKm;
+        satTn = n > 100 ? 100 : n;
+        for (int i = 0; i < satTn; i++) {
+            satTla[i] = tla[i];
+            satTlo[i] = tlo[i];
+        }
+        satT1 = l1;
+        satT2 = l2;
+        if (satCenter) {                                // pierwsza pozycja: srodek na satelicie
+            cLat = lat;
+            cLon = lon;
+            satCenter = false;
+        }
+        if (active && satOn) dirty = true;
+    }
+
+    void drawSatLayer() {
+        for (int i = 1; i < satTn; i++) {               // slad (bez przeskoku przez 180 st. dlugosci)
+            if (fabsf(satTlo[i] - satTlo[i - 1]) > 180.0f) continue;
+            const float x0 = CX + (float)((satTlo[i - 1] - cLon) * kx), y0 = CY - (float)((satTla[i - 1] - cLat) * ky);
+            const float x1 = CX + (float)((satTlo[i] - cLon) * kx), y1 = CY - (float)((satTla[i] - cLat) * ky);
+            line(x0, y0, x1, y1, i < 30 ? 0x8400 : 0xFD20, 1);
+        }
+        const int x = (int)lroundf(CX + (float)((satLo - cLon) * kx)), y = (int)lroundf(CY - (float)((satLa - cLat) * ky));
+        const int r = (int)lroundf(satFoot * 1000.0f / mpp);
+        if (r > 3 && r < 3000) g().drawCircle(x, y, r, 0xFD20);    // zasieg radiowy (skad satelite slychac)
+        g().drawFastHLine(x - 10, y, 21, 0x07FF);       // satelita: panele + korpus
+        g().fillRect(x - 10, y - 2, 6, 5, 0x07FF);
+        g().fillRect(x + 5, y - 2, 6, 5, 0x07FF);
+        g().fillCircle(x, y, 3, 0xFFE0);
+        const int qx = (int)lroundf(CX + (float)((satQLo - cLon) * kx)), qy = (int)lroundf(CY - (float)((satQLa - cLat) * ky));
+        g().drawCircle(qx, qy, 5, fgC());               // QTH (obserwator): krzyz w kole jak "ja" na mapie
+        g().drawFastHLine(qx - 8, qy, 17, fgC());
+        g().drawFastVLine(qx, qy - 8, 17, fgC());
+    }
+
+    double      satKeepLat = 0, satKeepLon = 0;
+    float       satKeepMpp = 0;
+    bool        satKeepFol = false;
+
+    void satBegin(const char* name, double qthLat, double qthLon) {
+        enter();
+        satKeepLat = cLat;                              // widok sprzed satelity wraca po wyjsciu (zapis widoku mapy)
+        satKeepLon = cLon;
+        satKeepMpp = mpp;
+        satKeepFol = follow;
+        satOn = true;
+        satCenter = false;                              // srodek na QTH: widac, jak slad idzie nad nami
+        satOnSat = false;
+        satQLa = qthLat;
+        satQLo = qthLon;
+        cLat = qthLat;
+        cLon = qthLon;
+        sel = -1;
+        selTx = -1;
+        follow = false;
+        followSonde = false;
+        mpp = 8192.0f;                                  // Europa (zasieg radiowy ISS ~2200 km widac w calosci)
+        satT1 = String(name);
+        satT2 = "";
+        dirty = true;
+    }
+
+    void satEnd() {
+        if (satOn) {
+            cLat = satKeepLat;
+            cLon = satKeepLon;
+            mpp = satKeepMpp;
+            follow = satKeepFol;
+        }
+        exit();
+    }
+
+    // ------------------------------------------------------------------ MESH na mapie (20.11): lista MESH -> M
+    //
+    // Wezly Meshtastic / MeshCore z pozycja (MESH_Utils::mapNode) ZAMIAST stacji APRS: zielone kolko = Meshtastic,
+    // fioletowy kwadrat = MeshCore, przygaszone po 1 h bez odbioru. N/B kolejne wezly (od ostatnio slyszanego),
+    // ENTER = wezel przy srodku, stukniecie = wezel. Q wraca do listy MESH (klawisze idza przez MESH_Utils).
+    bool        mesh = false;
+    int         meshSel = -1;                          // indeks w mn[] (kopii MESH_Utils::mapNode)
+    #ifdef HAS_MESH
+    const int   MESH_MAP_MAX = 500;                     // 20.11: do 500 wezlow (bufory w PSRAM)
+    MESH_Utils::MapNode* mn = nullptr;                  // kopia przy kazdym rysowaniu (PSRAM)
+    int         mnN = 0;
+    int16_t*    mnX = nullptr;
+    int16_t*    mnY = nullptr;
+    bool*       mnLab = nullptr;
+    uint32_t    meshSelId = 0;                          // wybrany wezel (id + siec) - indeksy moga sie przesunac
+    uint8_t     meshSelNet = 0;
+
+    uint8_t     mapProv = 0;                            // 21.11: 0 = MESH, 1 = stacje APRS 2 m
+    bool        ovl2m = false;                          // 21.11 (uzytkownik): O na mapie LoRa = + stacje APRS 2 m
+    bool        ovl70 = false;                          // 21.11: O na mapie APRS 2 m = + stacje LoRa APRS 70 cm
+    bool        ovlLoaded = false;
+
+    void ovlLoad() {
+        if (ovlLoaded) return;
+        ovlLoaded = true;
+        Preferences p;
+        if (p.begin("map2", true)) {
+            ovl2m = p.getBool("o2", false);
+            ovl70 = p.getBool("o7", false);
+            p.end();
+        }
+    }
+
+    void ovlSave() {
+        Preferences p;
+        if (p.begin("map2", false)) {
+            p.putBool("o2", ovl2m);
+            p.putBool("o7", ovl70);
+            p.end();
+        }
+    }
+
+    void meshLoad() {
+        if (!mn) {
+            mn    = (MESH_Utils::MapNode*)bigAlloc(MESH_MAP_MAX * sizeof(MESH_Utils::MapNode));
+            mnX   = (int16_t*)bigAlloc(MESH_MAP_MAX * sizeof(int16_t));
+            mnY   = (int16_t*)bigAlloc(MESH_MAP_MAX * sizeof(int16_t));
+            mnLab = (bool*)bigAlloc(MESH_MAP_MAX * sizeof(bool));
+        }
+        mnN = 0;
+        if (!mn || !mnX || !mnY || !mnLab) return;
+        #ifdef HAS_APRS2
+            mnN = mapProv == 1 ? APRS2_Utils::mapNodes(mn, MESH_MAP_MAX) : MESH_Utils::mapNodes(mn, MESH_MAP_MAX);
+        #else
+            mnN = MESH_Utils::mapNodes(mn, MESH_MAP_MAX);
+        #endif
+        if (meshSel >= 0) {
+            meshSel = -1;
+            for (int i = 0; i < mnN; i++) if (mn[i].id == meshSelId && mn[i].net == meshSelNet) meshSel = i;
+        }
+    }
+
+    void meshPick(int i) {
+        meshSel = i;
+        if (i >= 0 && i < mnN) {
+            meshSelId  = mn[i].id;
+            meshSelNet = mn[i].net;
+        }
+    }
+
+    uint16_t meshCol(int i) {
+        const uint16_t c = mn[i].net == 2 ? 0x07FF : (mn[i].net ? 0xF81F : 0x07E0);   // 2 = APRS 2 m (turkus)
+        return mn[i].ageS > 3600 ? scaleC(c, 45) : c;
+    }
+
+    void meshPlace() {                                  // pozycje na ekranie + miejsca na nazwy (przed miejscowosciami)
+        meshLoad();
+        for (int i = 0; i < mnN; i++) {
+            const float x = CX + (float)((mn[i].lon - cLon) * kx), y = CY - (float)((mn[i].lat - cLat) * ky);
+            mnX[i] = (int16_t)constrain((int)lroundf(x), -3000, 3000);
+            mnY[i] = (int16_t)constrain((int)lroundf(y), -3000, 3000);
+            const int w = strlen(mn[i].name) * 6;
+            mnLab[i] = takeRect(mnX[i] + 6, mnY[i] - 4, mnX[i] + 6 + w, mnY[i] + 4);
+        }
+    }
+
+    void meshDraw() {
+        if (mesh && mapProv == 0 && meshSel >= 0 && meshSel < mnN) {    // 20.11: slad wybranego wezla (historia MESH)
+            static float tla[60], tlo[60];
+            const int tn = MESH_Utils::trackOf(mn[meshSel].id, mn[meshSel].net, tla, tlo, 60);
+            const uint16_t tc = scaleC(meshCol(meshSel), 70);
+            for (int i = 1; i < tn; i++) {
+                const float x0 = CX + (float)((tlo[i - 1] - cLon) * kx), y0 = CY - (float)((tla[i - 1] - cLat) * ky);
+                const float x1 = CX + (float)((tlo[i] - cLon) * kx), y1 = CY - (float)((tla[i] - cLat) * ky);
+                line(x0, y0, x1, y1, tc, 2);
+            }
+            for (int i = 0; i < tn; i++)
+                g().fillCircle((int)lroundf(CX + (float)((tlo[i] - cLon) * kx)), (int)lroundf(CY - (float)((tla[i] - cLat) * ky)), 2, tc);
+        }
+        for (int pass = 0; pass < 2; pass++)            // najpierw dawno slyszane, swieze na wierzchu
+            for (int i = 0; i < mnN; i++) {
+                if ((mn[i].ageS > 3600) != (pass == 0)) continue;
+                const int x = mnX[i], y = mnY[i];
+                if (x < -10 || x > 330 || y < 12 || y > MAP_H + 10) continue;
+                const uint16_t col = meshCol(i);
+                if (mn[i].net == 2) {                   // 21.11: APRS 2 m - romb
+                    for (int r = 5; r >= 0; r--) {
+                        g().drawLine(x - r, y, x, y - r, r == 5 ? 0x0000 : col);
+                        g().drawLine(x, y - r, x + r, y, r == 5 ? 0x0000 : col);
+                        g().drawLine(x + r, y, x, y + r, r == 5 ? 0x0000 : col);
+                        g().drawLine(x, y + r, x - r, y, r == 5 ? 0x0000 : col);
+                    }
+                } else if (mn[i].net) {                 // MeshCore: kwadrat
+                    g().fillRect(x - 4, y - 4, 9, 9, 0x0000);
+                    g().fillRect(x - 3, y - 3, 7, 7, col);
+                } else {                                // Meshtastic: kolko
+                    g().fillCircle(x, y, 4, 0x0000);
+                    g().fillCircle(x, y, 3, col);
+                }
+                if (i == meshSel) g().drawCircle(x, y, 7, fgC());
+                if (mnLab[i]) txtHalo(x + 6, y - 4, mn[i].name, col);
+            }
+    }
+
+    void meshTop(bool me, double myLat, double myLon) {
+        String l1, l2;
+        if (meshSel >= 0 && meshSel < mnN) {
+            const MESH_Utils::MapNode& n = mn[meshSel];
+            l1 = String(n.name);
+            if (me) {
+                double d, az;
+                distAz(myLat, myLon, n.lat, n.lon, d, az);
+                l1 += " " + km(d) + " az " + String((int)lround(az)) + " " + C8[((int)lround(az / 45.0)) % 8];
+            }
+            l1 += " " + String(n.rssi) + " dBm " + agoS(n.ageS);
+            l2 = String(n.net == 2 ? "APRS 2m  " : (n.net ? "MeshCore  " : "Meshtastic  ")) + String(n.lat, 5) + " " + String(n.lon, 5);
+        } else {
+            int a = 0;
+            for (int i = 0; i < mnN; i++) if (!mn[i].net) a++;
+            if (mapProv == 1) {
+                l1 = "APRS 2m: stacji z pozycja " + String(mnN);
+                l2 = "romb = stacja APRS 2 m (osobno od LoRa APRS)";
+            } else {
+                l1 = "MESH z pozycja: " + String(mnN) + " (Meshtastic " + String(a) + ", MeshCore " + String(mnN - a) + ")";
+                l2 = "kolko = Meshtastic, kwadrat = MeshCore";
+            }
+        }
+        txt(3, 2, l1.substring(0, 52), 0xFFFF);
+        txt(3, 12, l2.substring(0, 52), 0xFFE0);
+    }
+
+    void meshNext(int dir) {
+        meshLoad();
+        if (!mnN) {
+            statusMsg = "Brak wezlow z pozycja";
+            return;
+        }
+        int16_t order[MESH_MAP_MAX];                    // od ostatnio slyszanego (1 KB na stosie)
+        for (int i = 0; i < mnN; i++) order[i] = i;
+        for (int a = 1; a < mnN; a++) {
+            const int16_t v = order[a];
+            int b = a - 1;
+            while (b >= 0 && mn[order[b]].ageS > mn[v].ageS) {
+                order[b + 1] = order[b];
+                b--;
+            }
+            order[b + 1] = v;
+        }
+        int pos = -1;
+        for (int i = 0; i < mnN; i++) if (order[i] == meshSel) pos = i;
+        pos = pos < 0 ? (dir > 0 ? 0 : mnN - 1) : (pos + dir + mnN) % mnN;
+        meshPick(order[pos]);
+        follow = false;
+        cLat = mn[meshSel].lat;
+        cLon = mn[meshSel].lon;
+    }
+
+    void meshEnter() {                                  // ENTER: schowaj opis / wezel najblizej srodka
+        if (meshSel >= 0) {
+            meshSel = -1;
+            return;
+        }
+        meshLoad();
+        setScale();
+        int best = -1;
+        float bd = 40.0f * 40.0f;
+        for (int i = 0; i < mnN; i++) {
+            const float x = (float)((mn[i].lon - cLon) * kx), y = (float)((mn[i].lat - cLat) * ky);
+            if (x * x + y * y < bd) {
+                bd = x * x + y * y;
+                best = i;
+            }
+        }
+        if (best >= 0) meshPick(best);
+        else statusMsg = "Brak wezla przy srodku (B/N: kolejne wezly)";
+    }
+
+    void meshTap(int tx, int ty) {                      // stukniecie: wezel (kropka do 30 px albo napis)
+        int best = -1;
+        float bd = 30.0f * 30.0f;
+        for (int i = 0; i < mnN; i++) {
+            const float dx = mnX[i] - tx, dy = mnY[i] - ty;
+            float dd = dx * dx + dy * dy;
+            const float w = strlen(mn[i].name) * 6.0f;
+            if (tx >= mnX[i] - 6 && tx <= mnX[i] + 12 + w && ty >= mnY[i] - 12 && ty <= mnY[i] + 12 && dd > 1.0f) dd = 1.0f;
+            if (dd < bd) {
+                bd = dd;
+                best = i;
+            }
+        }
+        meshPick(best);
+    }
+    #endif
+
     // ------------------------------------------------------------------ LIS: heatmapa (14.11, WIDMO -> miernik -> M)
     //
     // Miernik WIDMO co sekunde podaje najmocniejszy odczyt (tylko gdy lis nadaje, czyli ponad blokada) i pozycje GPS -
@@ -1635,36 +2224,31 @@ namespace MAP_Utils {
 
     void heatFileNew() {                                // plik polowania od nowa: naglowek (czestotliwosc, poczatek siatki)
         heatPendN = 0;
-        File f = SPIFFS.open(HEAT_FILE, FILE_WRITE);
-        if (!f) return;
         HeatFileHdr h;
         memcpy(h.magic, "LIS1", 4);
         h.hz = heatHz;
         h.y0 = heatY0;
         h.x0 = heatX0;
-        f.write((const uint8_t*)&h, sizeof(h));
-        f.close();
+        fsSaveAtomic(SPIFFS, HEAT_FILE, (const uint8_t*)&h, sizeof(h));     // 23.11: z kontrola
     }
 
     void heatFlush() {                                  // dopisanie zmienionych kratek (co 10 s i przy wyjsciu)
         heatFlushMs = millis();
         if (!heatPendN || !heat) return;
-        File f = SPIFFS.open(HEAT_FILE, FILE_APPEND);
-        if (!f) {
-            heatPendN = 0;
-            return;
-        }
+        MemOut f;                                   // 23.11: dopisanie z kontrola rozmiaru
         for (int k = 0; k < heatPendN; k++) f.write((const uint8_t*)&heat[heatPend[k]], sizeof(HeatCell));
-        size_t sz = f.size();
-        f.close();
+        const bool ok = f.append(SPIFFS, HEAT_FILE);
         heatPendN = 0;
-        if (sz > 120000) {                              // plik urosl: od nowa (naglowek + wszystkie kratki)
-            heatFileNew();
-            File g2 = SPIFFS.open(HEAT_FILE, FILE_APPEND);
-            if (g2) {
-                for (int i = 0; i < heatN; i++) g2.write((const uint8_t*)&heat[i], sizeof(HeatCell));
-                g2.close();
-            }
+        if (!ok || fsSizeOf(SPIFFS, HEAT_FILE) > 120000) {  // nie weszlo / plik urosl: od nowa (naglowek + wszystkie kratki)
+            HeatFileHdr h;
+            memcpy(h.magic, "LIS1", 4);
+            h.hz = heatHz;
+            h.y0 = heatY0;
+            h.x0 = heatX0;
+            MemOut g2;
+            g2.write((const uint8_t*)&h, sizeof(h));
+            for (int i = 0; i < heatN; i++) g2.write((const uint8_t*)&heat[i], sizeof(HeatCell));
+            g2.saveAtomic(SPIFFS, HEAT_FILE);
         }
     }
 
@@ -1818,6 +2402,21 @@ namespace MAP_Utils {
 
     void drawBottom() {
         g().fillRect(0, MAP_H, 320, 240 - MAP_H, 0x39E7);
+        if (satOn) {                                    // 21.11: satelita
+            String a = statusMsg.length() ? statusMsg : String("Z-/X+ zoom  kulka/WASD przesun  ENTER satelita/QTH");
+            txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
+            txt(2, MAP_H + 13, "Q wroc   slad: ciemny -30 min, pomaranczowy +70 min", 0xFFFF);
+            return;
+        }
+        if (mesh) {                                     // 20.11: mapa MESH
+            String a = statusMsg.length() ? statusMsg : String(mapProv == 1 ? "Z-/X+ zoom  kulka/WASD przesun  C ja  B/N stacje"
+                                                                             : "Z-/X+ zoom  kulka/WASD przesun  C ja  B/N wezly");
+            txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
+            txt(2, MAP_H + 13, mapProv == 1 ? (ovl70 ? "ENTER szczegoly  O bez LoRa 70cm  T dzien  Q" : "ENTER szczegoly  O +LoRa 70cm  T dzien  Q")
+                                            : "ENTER szczegoly wezla  B/N wybor  T dzien  Q wstecz",
+                0xFFFF);
+            return;
+        }
         if (sonde) {
             String a = statusMsg.length() ? statusMsg : String("Z-/X+ zoom  kulka/WASD przesun  C ja  ENTER sonda");
             txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
@@ -1827,7 +2426,7 @@ namespace MAP_Utils {
             return;
         }
         if (fox) {
-            String a = statusMsg.length() ? statusMsg : String("Z-/X+ zoom kulka/WASD przesun C ja K kasuj Q miernik");
+            String a = statusMsg.length() ? statusMsg : String("Z-/X+ zoom  srodek = Ty  K kasuj kratki  Q miernik");
             txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
             // 15.11: legenda stalej skali (co 10 dB)
             txt(2, MAP_H + 13, "<-110", 0xFFFF);
@@ -1836,12 +2435,113 @@ namespace MAP_Utils {
             txt(x + HEAT_NB * 11 + 3, MAP_H + 13, ">-40 dBm, co 10 dB, romb=max", 0xFFFF);
             return;
         }
-        String a = statusMsg.length() ? statusMsg : String("Z/X zoom WASD przesun C ja N/B stacje I info") +
+        #ifdef HAS_ROUTES
+        if (routeOn) {                                  // 29.11: trasa z TRASY - legenda kolorow predkosci
+            String a = statusMsg.length() ? statusMsg : String("Z/X zoom WASD przesun O odtworz V nawigacja Q wroc");
+            txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
+            const float sc = ROUTE_Utils::speedScale();
+            txt(2, MAP_H + 13, "predkosc 0", 0xFFFF);
+            for (int x = 0; x < 100; x++) g().drawFastVLine(66 + x, MAP_H + 13, 8, ROUTE_Utils::speedColor(sc * x / 99.0f));
+            txt(170, MAP_H + 13, String((int)lroundf(sc)) + " km/h S=start M=meta", 0xFFFF);
+            return;
+        }
+        #endif
+        String a = statusMsg.length() ? statusMsg : String("Z/X zoom WASD przesun C ja B/N stacje R trasy") +
                                                     (follow ? " sledze" : "");
         txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
-        String b = "ENT opis P szczeg. H/J kontr. T dzien K czysc Q";
+        String b = ovl2m ? "ENTER szczeg. O -2m H/J T dzien V nawig. K czysc I Q" : "ENTER szczeg. O +2m H/J T dzien V nawig. K czysc I Q";
         txt(2, MAP_H + 13, b.substring(0, 53), 0xFFFF);
     }
+
+    void drawRec(int x, int y) {                        // 29.11: czerwone REC, gdy nagrywa trase
+        #ifdef HAS_ROUTES
+            if (!ROUTE_Utils::recording()) return;
+            const uint32_t s = ROUTE_Utils::recSeconds();
+            char b[16];
+            snprintf(b, sizeof(b), "REC %u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+            const int w = 10 + 6 * (int)strlen(b);
+            g().fillRect(x, y, w + 4, 11, 0x0000);
+            g().fillCircle(x + 5, y + 5, 3, 0xF800);
+            txt(x + 11, y + 2, b, 0xF800);
+        #else
+            (void)x; (void)y;
+        #endif
+    }
+
+    void drawPlaces() {                                 // miejscowosci (zebrane w drawLevel): najpierw wieksze
+        for (int k = 0; k < 4; k++)
+            for (int i = 0; i < plN; i++) {
+                const Place& q = pl[i];
+                if (q.cls != k) continue;
+                uint16_t col = dimC(mapDay ? PCOL_D[k] : PCOL_N[k]);
+                if (k <= 1) g().fillCircle(q.x, q.y, 2, col);
+                else g().fillRect(q.x - 1, q.y - 1, k == 2 ? 3 : 2, k == 2 ? 3 : 2, col);
+                char nm[26];
+                uint8_t n = q.len < 25 ? q.len : 25;
+                for (uint8_t j = 0; j < n; j++) nm[j] = (char)q.name[j];
+                nm[n] = 0;
+                int w = n * 6;
+                if (takeRect(q.x + 4, q.y - 4, q.x + 4 + w, q.y + 4)) txt(q.x + 4, q.y - 4, nm, col);
+                else if (takeRect(q.x - 4 - w, q.y - 4, q.x - 4, q.y + 4)) txt(q.x - 4 - w, q.y - 4, nm, col);
+            }
+    }
+
+    #ifdef HAS_ROUTES
+    // 29.11: trasa z TRASY: kolor = predkosc (skala tej trasy), czarna obwodka jak moj slad, start / meta, punkty nazwane;
+    // pass >= 0 (odtwarzanie): czesc przed znacznikiem w pelnym kolorze, reszta przygaszona
+    void drawRouteLayer(int pass) {
+        const KML::Route* r = ROUTE_Utils::shown();
+        if (!r || r->n < 1) return;
+        const uint8_t w = mpp < 30.0f ? 2 : 3;
+        bool anySpd = false;
+        for (int i = 0; i < r->n && !anySpd; i += r->n / 64 + 1) if (r->p[i].spd10 != 0xFFFF) anySpd = true;
+        for (int ps = 0; ps < 2; ps++) {                // 0 obwodka, 1 kolor
+            float px = 0, py = 0;
+            int lx = -32000, ly = -32000;
+            for (int i = 0; i < r->n; i++) {
+                const KML::Pt& p = r->p[i];
+                float x, y;
+                proj(p.la * 1e-6, p.lo * 1e-6, x, y);
+                const bool seg = i == 0 || (p.fl & KML::F_SEG);
+                if (!seg && (int)x == lx && (int)y == ly && i + 1 < r->n) continue;
+                if (!seg) {
+                    uint16_t col = 0x0000;
+                    if (ps) {
+                        col = anySpd ? (p.spd10 != 0xFFFF ? ROUTE_Utils::speedColor(p.spd10 / 10.0f) : 0xC618) : 0xFD20;
+                        if (pass >= 0 && i > pass + 1) col = scaleC(col, 55);
+                    }
+                    line(px, py, x, y, col, ps ? w : w + 2);
+                }
+                px = x; py = y; lx = (int)x; ly = (int)y;
+            }
+        }
+        float x, y;
+        proj(r->p[0].la * 1e-6, r->p[0].lo * 1e-6, x, y);           // start: zielone kolko "S"
+        if (x > -8 && x < 328 && y > topH() - 8 && y < MAP_H + 8) {
+            g().fillCircle((int)x, (int)y, 6, 0x0000);
+            g().fillCircle((int)x, (int)y, 5, 0x07E0);
+            txt((int)x - 2, (int)y - 3, "S", 0x0000);
+        }
+        proj(r->p[r->n - 1].la * 1e-6, r->p[r->n - 1].lo * 1e-6, x, y);   // meta: czerwony kwadrat "M"
+        if (x > -8 && x < 328 && y > topH() - 8 && y < MAP_H + 8) {
+            g().fillRect((int)x - 6, (int)y - 6, 13, 13, 0x0000);
+            g().fillRect((int)x - 5, (int)y - 5, 11, 11, 0xF800);
+            txt((int)x - 2, (int)y - 3, "M", 0xFFFF);
+        }
+        for (int i = 0; i < r->nW && i < 300; i++) {    // punkty nazwane: pomaranczowy romb + nazwa
+            proj(r->w[i].la * 1e-6, r->w[i].lo * 1e-6, x, y);
+            const int ix = (int)lroundf(x), iy = (int)lroundf(y);
+            if (ix < -6 || ix > 326 || iy < topH() - 6 || iy > MAP_H + 6) continue;
+            g().fillTriangle(ix, iy - 6, ix + 6, iy, ix - 6, iy, 0x0000);
+            g().fillTriangle(ix, iy + 6, ix + 6, iy, ix - 6, iy, 0x0000);
+            g().fillTriangle(ix, iy - 4, ix + 4, iy, ix - 4, iy, 0xFD20);
+            g().fillTriangle(ix, iy + 4, ix + 4, iy, ix - 4, iy, 0xFD20);
+            const String nm = ROUTE_Utils::asciiName(r->w[i].name, 20);
+            const int tw = 6 * (int)nm.length();
+            if (nm.length() && takeRect(ix + 8, iy - 4, ix + 8 + tw, iy + 4)) txtHalo(ix + 8, iy - 4, nm, 0xFD20);
+        }
+    }
+    #endif
 
     void draw() {
         lastDrawMs = millis();
@@ -1852,6 +2552,7 @@ namespace MAP_Utils {
         }
         double myLat = 0, myLon = 0;
         const bool me = ownPos(myLat, myLon);
+        if (fox) follow = true;                         // 21.11 (uzytkownik): mapa lisa - srodek zawsze na mojej pozycji
         if (sonde && followSonde && sdHave) {
             cLat = sdLat;
             cLon = sdLon;
@@ -1874,36 +2575,46 @@ namespace MAP_Utils {
             txt(10, 112, "Stacje i Twoja pozycja sa pokazywane bez mapy.", 0xBDF7);
             for (int r = 1; r <= 3; r++) g().drawCircle(CX, CY, r * 30, 0x2104);      // pierscienie zamiast mapy
         }
-        if (fox) drawHeat();
-        drawTrack();
-        drawTxDots();
-        if (sonde) drawSondeLayer();
+        if (!mesh) {                                    // 21.11: mapa MESH bez danych APRS (slad, moje ramki, sonda, lis)
+            if (fox) drawHeat();
+            if (!fox) {                                 // 21.11 (uzytkownik): mapa lisa bez sciezki APRS - kratki i ja
+                drawTrack();
+                drawTxDots();
+            }
+            #ifdef HAS_ROUTES
+                if (routeOn) drawRouteLayer(-1);        // 29.11: trasa z TRASY (M) w kolorach predkosci
+            #endif
+            if (sonde) drawSondeLayer();
+        }
+        if (satOn) drawSatLayer();
         // stacje: miejsca na znaki zajmowane przed nazwami miejscowosci
         static int sx[ST_MAX], sy[ST_MAX];             // static: 100 stacji nie na stosie petli
         static bool slab[ST_MAX];
         expireStations();
-        for (int i = 0; i < stN; i++) {
-            sx[i] = (int)lroundf(CX + (float)((st[i].lon - cLon) * kx));
-            sy[i] = (int)lroundf(CY - (float)((st[i].lat - cLat) * ky));
+        ovlLoad();
+        const bool show70 = !fox && (!mesh || (mapProv == 1 && ovl70));    // 21.11: mapa 2 m + O = tez stacje LoRa 70 cm
+        const int stShow = show70 ? stN : 0;            // 20.11: mapa MESH - wezly zamiast stacji APRS; 21.11: lis bez stacji
+        for (int i = 0; i < stShow; i++) {
+            float fx_, fy_;
+            proj(st[i].lat, st[i].lon, fx_, fy_);
+            sx[i] = (int)lroundf(fx_);
+            sy[i] = (int)lroundf(fy_);
             int w = strlen(st[i].call) * 6;
             slab[i] = takeRect(sx[i] + 5, sy[i] - 4, sx[i] + 5 + w, sy[i] + 4);
         }
-        for (int k = 0; k < 4; k++)                     // miejscowosci: najpierw wieksze
-            for (int i = 0; i < plN; i++) {
-                const Place& q = pl[i];
-                if (q.cls != k) continue;
-                uint16_t col = dimC(mapDay ? PCOL_D[k] : PCOL_N[k]);
-                if (k <= 1) g().fillCircle(q.x, q.y, 2, col);
-                else g().fillRect(q.x - 1, q.y - 1, k == 2 ? 3 : 2, k == 2 ? 3 : 2, col);
-                char nm[26];
-                uint8_t n = q.len < 25 ? q.len : 25;
-                for (uint8_t j = 0; j < n; j++) nm[j] = (char)q.name[j];
-                nm[n] = 0;
-                int w = n * 6;
-                if (takeRect(q.x + 4, q.y - 4, q.x + 4 + w, q.y + 4)) txt(q.x + 4, q.y - 4, nm, col);
-                else if (takeRect(q.x - 4 - w, q.y - 4, q.x - 4, q.y + 4)) txt(q.x - 4 - w, q.y - 4, nm, col);
+        #ifdef HAS_MESH
+            if (mesh) meshPlace();                      // 21.11 uzytkownik: wezly tylko na mapie MESH (nie na mapie APRS)
+            #ifdef HAS_APRS2
+            else if (ovl2m && !fox && !sonde && !satOn) {   // 21.11: mapa LoRa + O = stacje APRS 2 m (romby)
+                const uint8_t pv = mapProv;
+                mapProv = 1;
+                meshPlace();
+                mapProv = pv;
             }
-        for (int i = 0; i < stN; i++) {                 // slady i stacje na wierzchu
+            #endif
+        #endif
+        drawPlaces();                                   // miejscowosci: najpierw wieksze
+        for (int i = 0; i < stShow; i++) {              // slady i stacje na wierzchu
             const Station& s = st[i];
             uint16_t col = stColor(s);
             float px = sx[i], py = sy[i];
@@ -1911,7 +2622,8 @@ namespace MAP_Utils {
             for (int h = 0; h < s.hN; h++) {
                 int k = (s.hPos + HIST - 1 - h) % HIST;
                 if (!s.hOp[k] || ageOf(s.hOp[k], 0) > 900) break;
-                float x = CX + (float)((s.hLon[k] - cLon) * kx), y = CY - (float)((s.hLat[k] - cLat) * ky);
+                float x, y;
+                proj(s.hLat[k], s.hLon[k], x, y);
                 line(px, py, x, y, tc, 2);
                 px = x; py = y;
             }
@@ -1921,8 +2633,16 @@ namespace MAP_Utils {
             if (i == sel) g().drawCircle(sx[i], sy[i], 6, fgC());
             if (slab[i]) txtHalo(sx[i] + 5, sy[i] - 4, s.call, col);
         }
+        #ifdef HAS_MESH
+            if (mesh) meshDraw();
+            #ifdef HAS_APRS2
+            else if (ovl2m && !fox && !sonde && !satOn) meshDraw();
+            #endif
+        #endif
         if (me) {                                       // moja pozycja: krzyz w kole, kreska kursu w ruchu
-            int x = (int)lroundf(CX + (float)((myLon - cLon) * kx)), y = (int)lroundf(CY - (float)((myLat - cLat) * ky));
+            float fx_, fy_;
+            proj(myLat, myLon, fx_, fy_);
+            const int x = (int)lroundf(fx_), y = (int)lroundf(fy_);
             g().drawCircle(x, y, 5, fgC());
             g().drawFastHLine(x - 8, y, 17, fgC());
             g().drawFastVLine(x, y - 8, 17, fgC());
@@ -1933,11 +2653,19 @@ namespace MAP_Utils {
         }
         drawScale();
         if (mapState == 1) txt(320 - 18 * 6, MAP_H - 10, "(c) OpenStreetMap", 0x6B4D);
+        drawRec(4, topH() + 3);                         // 29.11: nagrywanie trasy (TRASY -> N)
         // pasek gorny: wybrana stacja (odleglosc, kierunek, RSSI, opis) albo stan mapy
         g().fillRect(0, 0, 320, topH(), askClear ? 0xA000 : 0x0410);
         if (askClear) {                                 // 14.11: K - pytanie
             txt(3, 2, fox ? "SKASOWAC KRATKI LISA (NOWE POLOWANIE)?" : "CZYSCIC MOJ SLAD I MOJE RAMKI?", 0xFFFF);
             txt(3, 12, "ENTER = tak      Backspace = nie", 0xFFE0);
+        } else if (satOn) {                             // 21.11: satelita - teksty z SATELITY
+            txt(3, 2, satT1.substring(0, 52), 0xFFFF);
+            txt(3, 12, satT2.substring(0, 52), 0xFFE0);
+        #ifdef HAS_MESH
+        } else if (mesh) {
+            meshTop(me, myLat, myLon);
+        #endif
         } else if (sel >= 0 && sel < stN) {
             const Station& s = st[sel];
             // 2 wiersze: znak, odleglosc, kierunek, RSSI, wiek / bezposrednio albo digi + opis stacji
@@ -1999,16 +2727,349 @@ namespace MAP_Utils {
             drawClockSpeed();
         }
         drawBottom();
-        TFTCANVAS_Utils::push();
+        scrPush();
         #ifdef DEV_DIAG
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "rysowanie %u ms, %.0f m/px, poziom %d, stacji %d",
                        (unsigned)(millis() - lastDrawMs), mpp, mpp <= 128.0f ? 1 : 0, stN);
         #endif
     }
 
+    // ------------------------------------------------------------------ 29.11 NAWIGACJA 2D (V na mapie, TRASY -> O / V)
+    #ifdef HAS_ROUTES
+    String hms(uint32_t s) {
+        char b[16];
+        snprintf(b, sizeof(b), "%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60));
+        return b;
+    }
+
+    void navOriLoad() {
+        if (navOri >= 0) return;
+        Preferences pr;
+        pr.begin("mapa", true);
+        navOri = pr.getUChar("nori", 1) ? 1 : 0;        // domyslnie adaptacyjna (kierunek jazdy u gory)
+        pr.end();
+    }
+
+    void drawMarker(int cx, int cy, float scrDeg, bool hasCrs) {   // strzalka w kierunku jazdy (ekran: 0 = gora)
+        if (!hasCrs) {
+            g().fillCircle(cx, cy, 7, 0x0000);
+            g().fillCircle(cx, cy, 5, 0x07FF);
+            return;
+        }
+        const float a = scrDeg * DEG_TO_RAD, s = sinf(a), c = cosf(a);
+        auto P = [&](float f, float r, int& x, int& y) {    // f = do przodu, r = w prawo
+            x = cx + (int)lroundf(f * s + r * c);
+            y = cy + (int)lroundf(-f * c + r * s);
+        };
+        int tx, ty, lx, ly, rx, ry, nx, ny;
+        P(17, 0, tx, ty); P(-10, -10, lx, ly); P(-10, 10, rx, ry); P(-4, 0, nx, ny);
+        g().fillTriangle(tx, ty, lx, ly, nx, ny, 0x0000);   // obwodka
+        g().fillTriangle(tx, ty, nx, ny, rx, ry, 0x0000);
+        P(13, 0, tx, ty); P(-8, -8, lx, ly); P(-8, 8, rx, ry); P(-3, 0, nx, ny);
+        g().fillTriangle(tx, ty, lx, ly, nx, ny, 0x07FF);
+        g().fillTriangle(tx, ty, nx, ny, rx, ry, 0x07FF);
+    }
+
+    void drawNorth(int cx, int cy) {                    // kompas: czerwony grot = polnoc (przy obroconej mapie)
+        g().fillCircle(cx, cy, 12, 0x0000);
+        g().drawCircle(cx, cy, 12, 0xFFFF);
+        const float a = -rotDeg * DEG_TO_RAD, s = sinf(a), c = cosf(a);
+        const int tx = cx + (int)lroundf(9 * s), ty = cy - (int)lroundf(9 * c);
+        const int bx = cx - (int)lroundf(9 * s), by = cy + (int)lroundf(9 * c);
+        const int px = (int)lroundf(4 * c), py = (int)lroundf(4 * s);
+        g().fillTriangle(tx, ty, cx + px, cy + py, cx - px, cy - py, 0xF800);
+        g().fillTriangle(bx, by, cx + px, cy + py, cx - px, cy - py, 0xC618);
+        int nx = cx + (int)lroundf(18 * s) - 2, ny = cy - (int)lroundf(18 * c) - 3;
+        if (nx > 313) nx = 313;
+        if (ny < 33) ny = 33;
+        txt(nx, ny, "N", 0xFFFF);
+    }
+
+    void navTop(float kmh, float crs, float alt, uint32_t t, bool rel, bool have) {
+        g().fillRect(0, 0, 320, 32, 0x0410);
+        const String v = kmh < 0 ? String("--") : String((int)lroundf(kmh > 999 ? 999.0f : kmh));
+        txt2(4 + 36 - 12 * (int)v.length(), 4, v, 0xFFFF);
+        txt(44, 12, "km/h", 0xBDF7);
+        String tm = "--:--:--", sub;
+        if (t && rel) {                                 // trasa bez daty (czas pracy): czas od startu trasy
+            const KML::Route* r = ROUTE_Utils::shown();
+            const uint32_t t0 = r && r->n ? r->p[0].t : t;
+            tm = hms(t >= t0 ? t - t0 : 0);
+            sub = "od startu";
+        } else if (t) {
+            const time_t lt = Utils::toLocal((time_t)t);
+            char b[24];
+            snprintf(b, sizeof(b), "%02d:%02d:%02d", hour(lt), minute(lt), second(lt));
+            tm = b;
+            snprintf(b, sizeof(b), "%02d.%02d.%04d %s", day(lt), month(lt), year(lt), Utils::tzName());
+            sub = b;
+        }
+        txt2(78, 4, tm, 0xFFFF);
+        txt(78, 22, sub, 0xBDF7);
+        if (have && crs >= 0 && (kmh < 0 || kmh > 3)) {
+            const int d = ((int)lroundf(crs)) % 360;
+            const String c = String(d);
+            txt2(186 + 36 - 12 * (int)c.length(), 4, c, 0xFFFF);
+            g().drawCircle(225, 5, 2, 0xFFFF);
+            courseArrow(240, 12, (float)d, 0x07FF);
+        } else {
+            txt2(186, 4, "---", 0x8410);
+        }
+        txt(186, 22, isnan(alt) ? String("wys. --") : "wys. " + String((int)lroundf(alt)) + " m", 0xBDF7);
+        txt(258, 4, navOri == 1 ? "KIERUNEK" : "POLNOC", 0xFFE0);
+        txt(258, 14, "u gory (P)", 0xFFE0);
+    }
+
+    void navBottom(const ROUTE_Utils::Pos* rp) {
+        g().fillRect(0, MAP_H, 320, 240 - MAP_H, 0x39E7);
+        String a, b;
+        if (navMode == 2 && rp) {
+            a = String(rp->end ? "KONIEC" : (rp->paused ? "PAUZA" : ">")) + " x" + String((int)rp->mult) + "  " +
+                km(rp->distM) + " z " + km(rp->totalM) + "  " + hms(rp->pbNow) + "/" + hms(rp->pbTotal);
+            if (rp->gap) a += " postoj";
+            b = rp->end ? "ENTER od poczatku  Y-/U+ tempo  P obrot  Q koniec" : "ENTER pauza Y-/U+ tempo A-/D+ 1 min P obrot Q";
+            const float f = rp->totalM > 0 ? rp->distM / rp->totalM : 0;
+            g().fillRect(0, 238, (int)(320 * (f > 1 ? 1 : f)), 2, 0xFFE0);
+        } else {
+            if (navRoute) {
+                float rem = 0, off = 0;
+                int idx = 0;
+                double la, lo;
+                if (ownPos(la, lo) && ROUTE_Utils::navProgress(la, lo, rem, off, idx))
+                    a = "do konca " + km(rem) + "  od trasy " + String((int)lroundf(off)) + " m" + (off > 100 ? " - poza trasa" : "");
+                else
+                    a = "trasa: czekam na moja pozycje GPS";
+            } else {
+                const uint32_t s = (millis() - navT0) / 1000;
+                a = "od wlaczenia " + km(navDist) + "  " + hms(s) + (navVmax > 0 ? "  max " + String((int)lroundf(navVmax)) + " km/h" : String(""));
+            }
+            b = "Z-/X+ zoom  P obrot mapy  I info  Q wyjdz";
+        }
+        if (statusMsg.length()) a = statusMsg;
+        txt(2, MAP_H + 2, a.substring(0, 53), statusMsg.length() ? 0xFFE0 : 0xFFFF);
+        txt(2, MAP_H + 13, b.substring(0, 53), 0xFFFF);
+    }
+
+    void drawNav() {
+        lastDrawMs = millis();
+        dirty = false;
+        if (statusMsg != statusShown) {
+            statusShown = statusMsg;
+            statusMs    = lastDrawMs;
+        }
+        double la = cLat, lo = cLon;
+        float crs = -1, kmh = -1, alt = NAN;
+        uint32_t t = 0;
+        bool have = false, rel = false;
+        ROUTE_Utils::Pos rp;
+        bool rpOk = false;
+        if (navMode == 2) {                             // odtwarzanie: znacznik z trasy
+            rpOk = ROUTE_Utils::replayPos(rp);
+            if (rpOk) {
+                la = rp.lat; lo = rp.lon; crs = rp.crs; kmh = rp.kmh; alt = rp.alt; t = rp.t; rel = rp.rel;
+                have = true;
+            }
+        } else {                                        // na zywo: GPS
+            have = ownPos(la, lo);
+            if (have) {
+                if (gps.speed.isValid()) kmh = (float)gps.speed.kmph();
+                if (gps.course.isValid()) crs = (float)gps.course.deg();
+                if (gps.altitude.isValid()) alt = (float)gps.altitude.meters();
+                if (navHave) {                          // dystans od wlaczenia nawigacji (bez skokow GPS)
+                    const double dn = (la - navLa) * 111132.0, de = (lo - navLo) * 111320.0 * cos(la * DEG_TO_RAD);
+                    const double d = sqrt(dn * dn + de * de);
+                    if (d >= 5.0) {
+                        if (d < 2000.0) navDist += d;
+                        navLa = la;
+                        navLo = lo;
+                    }
+                } else {
+                    navLa = la;
+                    navLo = lo;
+                    navHave = true;
+                }
+                if (kmh > navVmax) navVmax = kmh;
+            }
+            t = clockOk() ? (uint32_t)now() : 0;
+        }
+        if (have) {
+            cLat = la;
+            cLon = lo;
+        }
+        navOriLoad();
+        // 29.11 (uzytkownik: "polnoc u gory i adaptacyjna polnoc"): adaptacyjna = mapa obraca sie za kierunkiem jazdy
+        // (od 5 km/h, plynnie - polowa roznicy na klatke); na postoju zostaje ostatni kierunek
+        if (navOri == 1 && have && crs >= 0 && (kmh < 0 || kmh >= 5.0f)) {
+            if (!navHdgOk) {
+                navHdg = crs;
+                navHdgOk = true;
+            } else {
+                float d = crs - navHdg;
+                while (d > 180) d -= 360;
+                while (d < -180) d += 360;
+                navHdg += fabsf(d) < 2.0f ? d : d * 0.5f;
+                if (navHdg < 0) navHdg += 360;
+                if (navHdg >= 360) navHdg -= 360;
+            }
+        }
+        rotOn  = navOri == 1 && navHdgOk;
+        rotDeg = rotOn ? navHdg : 0.0f;
+        rotC   = rotOn ? cosf(rotDeg * DEG_TO_RAD) : 1.0f;
+        rotS   = rotOn ? sinf(rotDeg * DEG_TO_RAD) : 0.0f;
+        CYv    = rotOn ? 152 : 124;                     // kierunek u gory: znacznik nizej (widac droge przed soba)
+        setScale();
+        TFTCANVAS_Utils::clear();
+        if (mapDay) g().fillRect(0, 0, 320, MAP_H, DAY_BG);
+        plN = 0;
+        rc[0] = {(int16_t)(320 - 18 * 6 - 2), (int16_t)(MAP_H - 12), 319, (int16_t)(MAP_H - 1)};
+        rc[1] = {0, (int16_t)(MAP_H - 14), 150, (int16_t)(MAP_H - 1)};
+        rc[2] = {(int16_t)(CX - 18), (int16_t)(CYv - 18), (int16_t)(CX + 18), (int16_t)(CYv + 18)};   // znacznik bez napisow
+        rc[3] = {280, 32, 319, 70};                                                                       // kompas
+        rcN = 4;
+        openMap();
+        if (mapState == 1) drawMapData();
+        if (navMode == 1) drawTrack();
+        if (navRoute) drawRouteLayer(navMode == 2 && rpOk ? rp.idx : -1);
+        drawPlaces();
+        if (have) {
+            const bool moving = crs >= 0 && (navMode == 2 || kmh < 0 || kmh > 3);
+            drawMarker(CX, CYv, moving ? crs - rotDeg : 0.0f, moving);
+        } else {
+            txt(70, 110, navMode == 2 ? "Brak trasy" : "Brak wlasnej pozycji GPS", 0xFD20);
+        }
+        if (rotOn) drawNorth(300, 52);
+        drawScale();
+        if (mapState == 1) txt(320 - 18 * 6, MAP_H - 10, "(c) OpenStreetMap", 0x6B4D);
+        drawRec(4, topH() + 3);
+        navTop(kmh, crs, alt, t, rel, have);
+        navBottom(rpOk ? &rp : nullptr);
+        scrPush();
+    }
+
+    void trsBegin() {                                   // R: lista TRASY
+        trs = true;
+        routeOn = false;
+        navMode = 0;
+        infoOn = askClear = detailOn = false;
+        ROUTE_Utils::screenEnter();
+        scrInvalidate();
+    }
+
+    void routeShowBegin() {                             // TRASY -> M: cala trasa na mapie
+        const KML::Route* r = ROUTE_Utils::shown();
+        if (!r || r->n < 1) return;
+        trs = false;
+        routeOn = true;
+        int32_t la0 = r->p[0].la, la1 = la0, lo0 = r->p[0].lo, lo1 = lo0;
+        for (int i = 1; i < r->n; i++) {
+            if (r->p[i].la < la0) la0 = r->p[i].la;
+            if (r->p[i].la > la1) la1 = r->p[i].la;
+            if (r->p[i].lo < lo0) lo0 = r->p[i].lo;
+            if (r->p[i].lo > lo1) lo1 = r->p[i].lo;
+        }
+        cLat = (la0 + (double)la1) * 0.5e-6;
+        cLon = (lo0 + (double)lo1) * 0.5e-6;
+        const double dn = (la1 - la0) * 0.111132, de = (lo1 - lo0) * 0.111320 * cos(cLat * DEG_TO_RAD);
+        const float need = (float)max(de / 290.0, dn / (double)(MAP_H - 22 - 30));
+        float m = 1.0f;
+        while (m < need && m < 4096.0f) m *= 2.0f;
+        mpp = m;
+        follow = followSonde = false;
+        sel = selTx = -1;
+        infoOn = askClear = detailOn = false;
+        statusMsg = "Trasa: " + ROUTE_Utils::shownTitle();
+        dirty = true;
+        scrInvalidate();
+    }
+
+    void routeEnd() {                                   // Q z trasy na mapie: z powrotem do TRASY
+        routeOn = false;
+        trs = true;
+        ROUTE_Utils::screenBack();
+        scrInvalidate();
+    }
+
+    void navBegin(uint8_t mode, bool withRoute) {
+        if (mesh || fox || sonde || satOn) {
+            statusMsg = "Nawigacja tylko na mapie APRS (M)";
+            dirty = true;
+            return;
+        }
+        if (withRoute && !ROUTE_Utils::shown()) {
+            statusMsg = "Najpierw wybierz trase (R)";
+            dirty = true;
+            return;
+        }
+        navFromTrs = trs || routeOn;
+        trs = false;
+        routeOn = false;
+        navMode = mode;
+        navRoute = withRoute;
+        navOriLoad();
+        navHdgOk = false;
+        navDist = 0;
+        navHave = false;
+        navVmax = 0;
+        navT0 = millis();
+        navPrevMpp = mpp;
+        if (mode == 2) {
+            ROUTE_Utils::replayStart();
+            const float sc = ROUTE_Utils::speedScale();     // zoom wg predkosci trasy (pieszo / rower / auto)
+            mpp = sc < 12.0f ? 2.0f : (sc < 35.0f ? 4.0f : 8.0f);
+        } else if (mpp > 16.0f) {
+            mpp = 8.0f;
+        }
+        follow = true;
+        followSonde = false;
+        infoOn = askClear = detailOn = false;
+        sel = selTx = -1;
+        statusMsg = mode == 2 ? "Odtwarzanie: ENTER pauza, Y/U tempo, P obrot" :
+                    (withRoute ? "Nawigacja po trasie: P obrot mapy" : "Nawigacja: P = polnoc / kierunek u gory");
+        dirty = true;
+        scrInvalidate();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "nawigacja %s%s, obrot %s", mode == 2 ? "odtwarzanie" : "na zywo",
+                   withRoute ? " z trasa" : "", navOri == 1 ? "adaptacyjny" : "polnoc");
+    }
+
+    void navEnd() {
+        navMode = 0;
+        navRoute = false;
+        rotOn = false;
+        rotC = 1.0f;
+        rotS = 0.0f;
+        rotDeg = 0.0f;
+        CYv = CY;
+        if (navPrevMpp > 0) mpp = navPrevMpp;
+        navPrevMpp = 0;
+        statusMsg = "";
+        if (navFromTrs) {
+            navFromTrs = false;
+            trs = true;
+            ROUTE_Utils::screenBack();
+        }
+        dirty = true;
+        scrInvalidate();
+    }
+
+    void navToggleOri() {
+        navOriLoad();
+        navOri = navOri ? 0 : 1;
+        navHdgOk = false;
+        Preferences pr;
+        pr.begin("mapa", false);
+        pr.putUChar("nori", (uint8_t)navOri);
+        pr.end();
+        statusMsg = navOri ? "ADAPTACYJNA: kierunek jazdy u gory (od 5 km/h)" : "POLNOC U GORY";
+    }
+    #endif
+
     // ------------------------------------------------------------------ klawisze
 
     void pan(int dx, int dy) {
+        if (fox) {                                      // 21.11 (uzytkownik): mapa lisa - moja pozycja jako punkt centralny
+            statusMsg = "Mapa lisa: srodek = Ty (Z/X zoom)";
+            return;
+        }
         follow      = false;
         followSonde = false;
         setScale();
@@ -2019,6 +3080,10 @@ namespace MAP_Utils {
     }
 
     void selectNext(int dir) {
+        if (fox) {
+            statusMsg = "Mapa lisa: bez stacji APRS (kratki i Ty)";
+            return;
+        }
         if (!stN) {
             statusMsg = "Brak odebranych stacji z pozycja";
             return;
@@ -2044,6 +3109,77 @@ namespace MAP_Utils {
     }
 
     bool modal() { return infoOn || askClear || detailOn; }
+
+    bool textEntry() {                                  // 29.11: TRASY - wpisywanie nazwy trasy
+        #ifdef HAS_ROUTES
+            return active && trs && ROUTE_Utils::textEntry();
+        #else
+            return false;
+        #endif
+    }
+
+    const char* modeName() {
+        if (trs) return "Trasy";
+        if (navMode == 2) return "Odtwarzanie trasy";
+        if (navMode == 1) return "Nawigacja";
+        if (routeOn) return "Trasa na mapie";
+        return nullptr;
+    }
+
+    uint8_t infoPageNow() {
+        if (trs || routeOn) return INFO_Screen::INFO_TRASY;
+        if (navMode) return INFO_Screen::INFO_NAV;
+        return INFO_Screen::INFO_MAP;
+    }
+
+    // 29.11: mapa T-Decka na stronie WWW (Trasy i KML): naglowek i surowe kafle poziomu (ten sam format co na ekranie)
+    bool mapMeta(String& o) {
+        openMap();
+        if (mapState != 1 || !mapBase) return false;
+        char b[200];
+        snprintf(b, sizeof(b), "{\"v\":%d,\"lat0\":%ld,\"lon0\":%ld,\"l\":[", v3 ? 3 : (hasLv2 ? 2 : 1), (long)hdr.lat0, (long)hdr.lon0);
+        o = b;
+        for (int i = 0; i < 2; i++) {
+            const LevelHdr& L = hdr.lv[i];
+            snprintf(b, sizeof(b), "%s{\"lat0\":%ld,\"lon0\":%ld,\"dlat\":%ld,\"dlon\":%ld,\"nx\":%u,\"ny\":%u,\"sh\":%u}", i ? "," : "",
+                     (long)hdr.lat0, (long)hdr.lon0, (long)L.dlat, (long)L.dlon, (unsigned)L.nx, (unsigned)L.ny, (unsigned)mapSh[i]);
+            o += b;
+        }
+        if (hasLv2) {
+            snprintf(b, sizeof(b), ",{\"lat0\":%ld,\"lon0\":%ld,\"dlat\":%ld,\"dlon\":%ld,\"nx\":%u,\"ny\":%u,\"sh\":%u}",
+                     (long)lv2.lat0, (long)lv2.lon0, (long)lv2.dlat, (long)lv2.dlon, (unsigned)lv2.nx, (unsigned)lv2.ny, (unsigned)mapSh[2]);
+            o += b;
+        }
+        o += "]}";
+        return true;
+    }
+
+    bool mapTile(uint8_t lvl, int tx, int ty, const uint8_t*& data, uint32_t& len) {
+        data = nullptr;
+        len = 0;
+        if (mapState != 1 || !mapBase || lvl > 2 || (lvl == 2 && !hasLv2)) return false;
+        const uint32_t idxOff = lvl == 2 ? lv2.idx : hdr.lv[lvl].idx;
+        const int nx = lvl == 2 ? lv2.nx : hdr.lv[lvl].nx, ny = lvl == 2 ? lv2.ny : hdr.lv[lvl].ny;
+        if (tx < 0 || ty < 0 || tx >= nx || ty >= ny) return false;
+        const uint32_t t = (uint32_t)ty * nx + tx;
+        const uint32_t a = rd32(mapBase + idxOff + 4 * t), b = rd32(mapBase + idxOff + 4 * (t + 1));
+        if (a >= b || b > hdr.total) return true;       // pusty kafel
+        data = mapBase + a;
+        len = b - a;
+        return true;
+    }
+
+    // 21.11 (uzytkownik: "chce miec tez liste stacji aprs lora pod n ... lista ma wygladac jak ta z 2m"): lista stacji
+    // LoRa z ikonami symboli - ta sama warstwa co mapa (stacje z pozycja, znikaja 1 h po ostatniej ramce), tracker
+    // pracuje dalej. W/S wybor, ENTER szczegoly (B/N kolejna), M mapa na stacji (Q wraca do listy), O sortowanie, K czysc.
+    bool        lst = false, lstMap = false, lstDet = false, lstAsk = false, lstPop = false;
+    int         lstSel = 0, lstTop = 0;
+    uint8_t     lstSort = 0;                    // 0 ostatnio, 1 odleglosc, 2 znak
+    int16_t     lstOrd[ST_MAX];
+    char        lstSelCall[10] = "";            // znak stacji pod kursorem (lista sortuje sie przy kazdej ramce)
+    String      lstNote;
+    uint32_t    lstNoteMs = 0;
+    const int   L_ROWS = 14, L_RH = 13, L_Y0 = 34;
 
     // 17.11 (uzytkownik: "szerszy zakres informacji na szczegolowym ekranie razem ze sciezka i wszystkimi mozliwymi
     // informacjami ... pod klawiszem p"): pelny ekran wybranej stacji z jej ostatniej ramki (zapisanej w calosci).
@@ -2095,10 +3231,37 @@ namespace MAP_Utils {
         APRSPacket q;
         if (have) q = APRSPacketLib::processReceivedPacket(String(s.raw), s.rssi, s.snr10 / 10.0f, 0);
         g().fillRect(0, 0, 320, 240, 0x0000);
-        g().fillRect(0, 0, 320, 22, 0x0410);
-        txt(3, 2, String(s.call) + (have ? "   symbol " + q.overlay + q.symbol : String("")), 0xFFFF);
+        g().fillRect(0, 0, 320, 30, 0x0410);    // 21.11 (uzytkownik): naglowek z graficznym symbolem i jego nazwa
+        char sa = s.sym[0], sb = s.sym[1];
+        if (have && q.overlay.length() && q.symbol.length()) {
+            sa = q.overlay[0];
+            sb = q.symbol[0];
+        }
+        const int hx = APRS_SYM::draw(3, 3, sa, sb, 24) ? 31 : 3;
+        TFTCANVAS_Utils::fontNormal();
+        g().setTextColor(stColor(s));
+        g().setCursor(hx, 14);
+        g().print(s.call);
+        {                                       // nazwa symbolu obok znaku; za dluga - ucinana nazwa, kod zostaje
+            char d[48];
+            APRS_SYM::describe(sa, sb, d, sizeof(d));
+            const int cx = hx + 11 * (int)strlen(s.call) + 8, room = (316 - cx) / 6;
+            String code, nm = sb ? String(d) : String("bez symbolu");
+            if (sb) {
+                code = "(";
+                code += sa;
+                code += sb;
+                code += ")";
+            }
+            if (code.length() && (int)(nm.length() + 2 + code.length()) > room) {
+                const int keep = room - 2 - (int)code.length();
+                nm = keep > 0 ? nm.substring(0, keep) : String("");
+            }
+            const String sd = nm.length() && code.length() ? nm + "  " + code : (nm.length() ? nm : code);
+            if (room > 3) txt(cx, 5, sd.substring(0, room), 0xFFFF);
+        }
         const uint32_t age = stAge(s);
-        txt(3, 12, "ostatnia ramka " + (s.utc ? clockOf(s.utc) + ", " : String("")) + agoS(age) + " temu", 0xBDF7);
+        txt(hx, 20, "ostatnia ramka " + (s.utc ? clockOf(s.utc) + ", " : String("")) + agoS(age) + " temu", 0xBDF7);
         String R[24];
         int n = 0;
         R[n++] = "Pozycja " + String(s.lat, 5) + " " + String(s.lon, 5) + "  QTH " +
@@ -2134,15 +3297,331 @@ namespace MAP_Utils {
         if (c.length()) wrapTo("Opis: " + c, 52, R, n, 24);
         if (have) wrapTo("Ramka: " + String(s.raw), 52, R, n, 24);
         else R[n++] = "(pelna ramka bedzie po nastepnym odbiorze tej stacji)";
-        for (int r = 0; r < n && r < 20; r++) txt(3, 25 + r * 10, R[r], r < 4 ? 0xFFFF : 0xDEFB);
+        for (int r = 0; r < n && r < 19; r++) txt(3, 33 + r * 10, R[r], r < 4 ? 0xFFFF : 0xDEFB);
         g().fillRect(0, 228, 320, 12, 0x39E7);
-        txt(2, 230, "dowolny klawisz / stukniecie = powrot do mapy", 0xFFFF);
-        TFTCANVAS_Utils::push();
+        txt(2, 230, lstDet ? "B/N poprzednia / nastepna  M mapa  Q / ENTER = lista" : "dowolny klawisz / stukniecie = powrot do mapy", 0xFFFF);
+        scrPush();
+    }
+
+    void symFix(Station& s) {                   // 21.11: symbol starszych wpisow (z pliku) - z zapisanej ramki, raz
+        if (s.sym[0] || s.sym[1]) return;
+        s.sym[0] = 1;
+        if (!s.raw[0]) return;
+        APRSPacket q = APRSPacketLib::processReceivedPacket(String(s.raw), s.rssi, s.snr10 / 10.0f, 0);
+        if (q.overlay.length() && q.symbol.length()) {
+            s.sym[0] = q.overlay[0];
+            s.sym[1] = q.symbol[0];
+        }
+    }
+
+    int lstSortNow() {
+        static float key[ST_MAX];
+        double la = 0, lo = 0;
+        const bool me = ownPos(la, lo);
+        for (int i = 0; i < stN; i++) {
+            lstOrd[i] = (int16_t)i;
+            double d = 0, az = 0;
+            if (lstSort == 1) {
+                if (me) distAz(la, lo, st[i].lat, st[i].lon, d, az);
+                key[i] = me ? (float)d : 0.0f;
+            } else {
+                key[i] = lstSort == 0 ? (float)stAge(st[i]) : 0.0f;
+            }
+        }
+        for (int a = 1; a < stN; a++) {
+            const int16_t v = lstOrd[a];
+            int b = a - 1;
+            while (b >= 0 && (lstSort == 2 ? strcmp(st[lstOrd[b]].call, st[v].call) > 0 : key[lstOrd[b]] > key[v])) {
+                lstOrd[b + 1] = lstOrd[b];
+                b--;
+            }
+            lstOrd[b + 1] = v;
+        }
+        if (lstSelCall[0])                              // kursor na zapamietanej stacji
+            for (int i = 0; i < stN; i++)
+                if (!strcmp(st[lstOrd[i]].call, lstSelCall)) {
+                    lstSel = i;
+                    break;
+                }
+        if (lstSel >= stN) lstSel = stN ? stN - 1 : 0;
+        if (lstSel < 0) lstSel = 0;
+        if (lstSel < lstTop) lstTop = lstSel;
+        if (lstSel >= lstTop + L_ROWS) lstTop = lstSel - L_ROWS + 1;
+        if (lstTop < 0) lstTop = 0;
+        if (stN) snprintf(lstSelCall, sizeof(lstSelCall), "%s", st[lstOrd[lstSel]].call);
+        return stN;
+    }
+
+    void lstPick() {                            // po ruchu kursora (kolejnosc z ostatniego sortowania)
+        if (lstSel >= 0 && lstSel < stN) snprintf(lstSelCall, sizeof(lstSelCall), "%s", st[lstOrd[lstSel]].call);
+    }
+
+    void lstSay(const String& s) {
+        lstNote   = s;
+        lstNoteMs = millis();
+    }
+
+    String lstAgo(uint32_t s) {                 // jak na liscie 2 m
+        if (s < 60) return String(s) + "s";
+        if (s < 3600) return String(s / 60) + "m";
+        return String(s / 3600) + "h";
+    }
+
+    void drawLst() {
+        lastDrawMs = millis();
+        dirty = false;
+        TFTCANVAS_Utils::clear();
+        const int n = stAlloc() ? lstSortNow() : 0;
+        g().fillRect(0, 0, 320, 18, 0x0410);
+        TFTCANVAS_Utils::fontNormal();
+        g().setTextColor(0xFFFF);
+        g().setCursor(4, 14);
+        g().print("APRS LoRa: " + String(n));
+        if (lstSort) txt(176, 6, lstSort == 1 ? "odleglosc" : "znak", 0x07FF);
+        {
+            String l = "odbior trackera";
+            if (currentLoRaType) l = "LoRa " + String(currentLoRaType->frequency / 1e6, 3) + " MHz SF" + String(currentLoRaType->spreadingFactor);
+            txt(2, 22, l + " - stacje z pozycja (1 h)", 0x8410);
+        }
+        if (!n) {
+            txt(10, 70, "Brak stacji LoRa z pozycja z ostatniej godziny.", 0x8410);
+            txt(10, 84, "Lista rosnie, gdy tracker odbiera ramki LoRa APRS.", 0x8410);
+        }
+        double la = 0, lo = 0;
+        const bool me = ownPos(la, lo);
+        for (int r = 0; r < L_ROWS && lstTop + r < n; r++) {
+            Station& s = st[lstOrd[lstTop + r]];
+            const int y = L_Y0 + r * L_RH;
+            if (lstTop + r == lstSel) g().fillRect(0, y - 2, 318, L_RH, 0x0410);
+            symFix(s);
+            APRS_SYM::draw(3, y - 2, s.sym[0], s.sym[1], 12);
+            txt(19, y, s.call, stColor(s));
+            String inf;
+            if (me) {
+                double d, az;
+                distAz(la, lo, s.lat, s.lon, d, az);
+                const double k = d / 1000.0;
+                inf = (k < 10 ? String(k, 1) : String((int)lround(k))) + " km " + C8[((int)lround(az / 45.0)) % 8];
+            }
+            if (s.sym[1] == '_') {                  // stacja pogodowa - temperatura na liscie (jak 2 m)
+                const String c = s.comment;
+                const int sp = c.indexOf(' ');
+                const String t = sp > 0 ? c.substring(0, sp) : c;
+                if (t.endsWith("C") && t.length() <= 7) inf = t + (inf.length() ? "  " : "") + inf;
+            }
+            if (!s.digi) inf += String(inf.length() ? "  " : "") + "bezp.";
+            inf += "  " + lstAgo(stAge(s));
+            if (s.digi && s.via[0]) {               // za znakiem - przez jakie digi przyszla ramka
+                const int vx = 19 + 6 * (int)strlen(s.call) + 6, room = (311 - 6 * (int)inf.length() - 6 - vx) / 6;
+                if (room > 3) txt(vx, y, (String("> ") + s.via).substring(0, room), 0xC618);
+            }
+            txt(311 - 6 * inf.length(), y, inf, 0xC618);
+        }
+        if (n > L_ROWS) {                           // pasek z prawej (jak 2 m)
+            const int y0 = L_Y0 - 2, h = L_ROWS * L_RH;
+            g().fillRect(315, y0, 4, h, 0x2104);
+            int th = h * L_ROWS / n;
+            if (th < 8) th = 8;
+            g().fillRect(315, y0 + (h - th) * lstTop / (n - L_ROWS), 4, th, 0xFFFF);
+        }
+        g().fillRect(0, 216, 320, 24, 0x39E7);
+        const bool nt = lstNote.length() && millis() - lstNoteMs < 4000;
+        txt(2, 218, nt ? lstNote : String("W/S ENT szczeg. M mapa O sort K czysc Q"), nt ? 0xFFE0 : 0xFFFF);
+        txt(2, 229, "zielony bezp., zolty przez digi, szary > 30 min", 0xFFFF);
+        if (lstAsk) {
+            g().fillRect(0, 0, 320, 22, 0xA000);
+            txt(3, 2, "CZYSCIC LISTE STACJI LoRa (tez z mapy)?", 0xFFFF);
+            txt(3, 12, "ENTER = tak      Backspace = nie", 0xFFE0);
+        }
+        scrPush();
+    }
+
+    void lstOpenDet() {
+        if (lstSortNow() <= 0) return;
+        sel = lstOrd[lstSel];
+        selTx = -1;
+        lstDet = true;
+        drawStationDetail();
+    }
+
+    void lstOpenMap() {                         // mapa na wybranej stacji (Q = powrot do listy)
+        const int n = lstSortNow();
+        if (n) {
+            sel = lstOrd[lstSel];
+            selTx = -1;
+            cLat = st[sel].lat;
+            cLon = st[sel].lon;
+            follow = followSonde = false;
+            if (mpp > 128.0f) mpp = 128.0f;
+        }
+        lstMap = true;
+        lstDet = detailOn = infoOn = askClear = false;
+        statusMsg = n ? String("Q = powrot do listy stacji") : String("");
+        dirty = true;
+        scrInvalidate();
+    }
+
+    void lstKey(uint8_t k) {
+        dirty = true;
+        const int n = stAlloc() ? lstSortNow() : 0;
+        const bool back = k == 'q' || k == 'Q' || k == 27 || k == 8 || k == 180;
+        if (lstAsk) {
+            lstAsk = false;
+            if (k == 13) {
+                stN = 0;
+                sel = selTx = -1;
+                lstSel = lstTop = 0;
+                lstSelCall[0] = 0;
+                stDirty = true;
+                saveStations(true);
+                lstSay("Lista stacji LoRa wyczyszczona");
+            } else {
+                lstSay("Nie czyszcze");
+            }
+            return;
+        }
+        if (lstDet) {                           // szczegoly z listy: B/N kolejna, M mapa, Q / ENTER lista
+            if (k == 'b' || k == 'B' || k == 'n' || k == 'N') {
+                if ((k == 'b' || k == 'B') && lstSel > 0) lstSel--;
+                if ((k == 'n' || k == 'N') && lstSel + 1 < n) lstSel++;
+                lstPick();
+                lstOpenDet();
+            } else if (k == 'm' || k == 'M') {
+                lstOpenMap();
+            } else if (back || k == 13) {
+                lstDet = false;
+            }
+            return;
+        }
+        switch (k) {
+            case 181: case 'w': case 'W': if (lstSel > 0) lstSel--; lstPick(); break;
+            case 182: case 's': case 'S': if (lstSel + 1 < n) lstSel++; lstPick(); break;
+            case 13: case 183: lstOpenDet(); break;
+            case 'o': case 'O':
+                lstSort = (uint8_t)((lstSort + 1) % 3);
+                lstSel = lstTop = 0;
+                lstSelCall[0] = 0;
+                lstSay(lstSort == 0 ? "Sortowanie: ostatnio" : (lstSort == 1 ? "Sortowanie: odleglosc" : "Sortowanie: znak"));
+                break;
+            case 'm': case 'M': lstOpenMap(); break;
+            case 'k': case 'K':
+                if (n) lstAsk = true;
+                else lstSay("Lista jest pusta");
+                break;
+            default:
+                if (back) exit();
+                break;
+        }
+    }
+
+    void lstTouch(uint16_t x, uint16_t y) {     // stukniecie: wybor wiersza, drugie w ten sam = szczegoly
+        (void)x;
+        if (lstAsk) {
+            lstKey(8);
+            return;
+        }
+        if (lstDet) {
+            lstDet = false;
+            dirty = true;
+            return;
+        }
+        if (y < L_Y0 - 2 || y >= L_Y0 - 2 + L_ROWS * L_RH) return;
+        const int i = lstTop + (y - (L_Y0 - 2)) / L_RH;
+        if (i >= lstSortNow()) return;
+        if (i == lstSel) lstOpenDet();
+        else {
+            lstSel = i;
+            lstPick();
+            dirty = true;
+        }
+    }
+
+    void lstLoop() {
+        const uint32_t now = millis();
+        if ((int32_t)(popupUntilMs - now) > 0) {    // okienko (np. odebrana wiadomosc): lista / szczegoly po nim
+            lstPop = true;
+            return;
+        }
+        if (lstPop) {
+            lstPop = false;
+            if (lstDet) {
+                drawStationDetail();
+                return;
+            }
+            dirty = true;
+        }
+        if (lstDet) return;                     // szczegoly: obraz stoi (B/N, M, Q)
+        if (dirty || now - lastDrawMs > 2000) drawLst();     // wiek stacji co 2 s
+    }
+
+    void listEnter() {
+        enter();
+        if (!active) return;
+        lst = true;
+        lstMap = lstDet = lstAsk = false;
+        lstSel = lstTop = 0;
+        lstSelCall[0] = 0;
+        lstNote = "";
+        dirty = true;
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "lista stacji LoRa (stacji %d)", stN);
     }
 
     void processKey(char key) {
         uint8_t k = (uint8_t)key;
         menuTime = millis();
+        #ifdef HAS_ROUTES
+        if (trs) {                                      // 29.11: ekrany TRASY (lista, szczegoly, nazwa)
+            if (infoOn) {
+                infoOn = false;
+                ROUTE_Utils::screenInvalidate();
+                return;
+            }
+            const uint8_t a = ROUTE_Utils::screenKey(k);
+            if (a == 255) { infoOn = true; return; }    // INFO TRASY na ekranie
+            if (a == ROUTE_Utils::A_EXIT) {
+                trs = false;
+                dirty = true;
+                scrInvalidate();
+            } else if (a == ROUTE_Utils::A_MAP) {
+                routeShowBegin();
+            } else if (a == ROUTE_Utils::A_PLAY) {
+                navBegin(2, true);
+            } else if (a == ROUTE_Utils::A_NAV) {
+                navBegin(1, true);
+            }
+            return;
+        }
+        if (navMode && !infoOn) {                       // 29.11: nawigacja / odtwarzanie
+            if (navMode == 2 && ROUTE_Utils::replayKey(k)) {
+                statusMsg = "";
+                dirty = true;
+                return;
+            }
+            switch (k) {
+                case 'p': case 'P': navToggleOri(); break;
+                case 'z': case 'Z': case 182: if (mpp < 4000.0f) mpp = min(mpp * 2.0f, 4096.0f); break;
+                case 'x': case 'X': case 181: if (mpp > 0.6f) mpp = max(mpp / 2.0f, 0.5f); break;
+                case 'i': case 'I': case '?':
+                    infoOn = true;
+                    INFO_Screen::show(INFO_Screen::INFO_NAV, false);
+                    scrPush();
+                    return;
+                case 8: case 27: case 'q': case 'Q': navEnd(); return;
+                default: return;
+            }
+            dirty = true;
+            return;
+        }
+        if (routeOn && !infoOn && !askClear && !detailOn) {     // 29.11: trasa na mapie (TRASY -> M)
+            if (k == 'o' || k == 'O') { navBegin(2, true); return; }
+            if (k == 'v' || k == 'V') { navBegin(1, true); return; }
+            if (k == 8 || k == 27 || k == 'q' || k == 'Q') { routeEnd(); return; }
+        }
+        #endif
+        if (lst && !lstMap) {                           // 21.11: lista stacji LoRa (N)
+            lstKey(k);
+            return;
+        }
         if (infoOn) {                                   // INFO: dowolny klawisz zamyka
             infoOn = false;
             dirty  = true;
@@ -2170,15 +3649,20 @@ namespace MAP_Utils {
         switch (k) {
             case 'i': case 'I': case '?':               // 14.11: INFO - objasnienia mapy
                 infoOn = true;
-                INFO_Screen::show(INFO_Screen::INFO_MAP);
+                INFO_Screen::show(routeOn ? INFO_Screen::INFO_TRASY : INFO_Screen::INFO_MAP, false);
+                scrPush();
                 return;
             case 'k': case 'K':                         // 14.11: czysc moje dane (z pytaniem)
+                if (mesh) {                             // 20.11: mapa MESH - liste czysci K na liscie MESH
+                    statusMsg = "Wezly czysci K na liscie MESH (Q)";
+                    break;
+                }
                 askClear = true;
                 selTx = -1;
                 sel   = -1;
                 break;
             case 'z': case 'Z':                         // Z = oddal (minus), X = przybliz (plus) - uzytkownik 14.11
-                if (mpp < 4000.0f) mpp = min(mpp * 2.0f, 4096.0f);     // po zoomie palcami skala bywa dowolna
+                if (mpp < (satOn ? 16000.0f : 4000.0f)) mpp = min(mpp * 2.0f, satOn ? 16384.0f : 4096.0f);   // satelita: do 16 km/px
                 break;
             case 'x': case 'X':                         // 14.11: o 2 kroki blizej niz bylo (do 0,5 m/px)
                 if (mpp > 0.6f) mpp = max(mpp / 2.0f, 0.5f);
@@ -2198,16 +3682,26 @@ namespace MAP_Utils {
                 }
                 break;
             }
+            #ifdef HAS_MESH
+            case 'n': case 'N': if (mesh) meshNext(1); else selectNext(1); break;
+            case 'b': case 'B': if (mesh) meshNext(-1); else selectNext(-1); break;
+            #else
             case 'n': case 'N': selectNext(1); break;
             case 'b': case 'B': selectNext(-1); break;
-            case 'p': case 'P':                         // 17.11: wszystko o wybranej stacji
-                if (sel < 0 || sel >= stN) {
-                    statusMsg = "Najpierw wybierz stacje (ENTER, N/B, stukniecie)";
-                    break;
-                }
-                detailOn = true;
-                drawStationDetail();
+            #endif
+            #ifdef HAS_ROUTES
+            case 'r': case 'R':                         // 29.11: TRASY (przejazdy, zapisane KML, nagrywanie)
+                if (mesh || fox || sonde || satOn) { statusMsg = "TRASY: z mapy APRS (M)"; break; }
+                trsBegin();
                 return;
+            case 'v': case 'V':                         // 29.11: nawigacja na zywo (mapa za mna, obrot P)
+                if (mesh || fox || sonde || satOn) { statusMsg = "Nawigacja: z mapy APRS (M)"; break; }
+                navBegin(1, false);
+                return;
+            #endif
+            case 'p': case 'P':                         // 21.11 (uzytkownik): szczegoly pod ENTER - jak na innych mapach
+                statusMsg = mesh ? "Szczegoly wezla: ENTER" : "Szczegoly stacji: ENTER (wybor: B/N albo stukniecie)";
+                break;
             case 'h': case 'H':                         // 17.11: kontrast samej mapy co 5 % (H slabiej, J mocniej)
             case 'j': case 'J': {
                 int& lv = mapDay ? mapLevelD : mapLevel;
@@ -2220,12 +3714,45 @@ namespace MAP_Utils {
                 statusMsg = String(mapDay ? "Dzien: " : "Noc: ") + "kontrast mapy " + String(lv) + " %  (H slabiej, J mocniej)";
                 break;
             }
+            #ifdef HAS_MESH
+            case 'e': case 'E':                         // 21.11: kazdy system osobno - wezly tylko w module MESH
+                if (mesh) return;
+                statusMsg = "Wezly MESH: tylko na mapie MESH (E na ekranie glownym, M)";
+                break;
+            #endif
+            case 'o': case 'O':                         // 21.11 (uzytkownik): jeden klawisz - drugi system na mapie
+                ovlLoad();
+                if (mesh && mapProv == 1) {
+                    ovl70 = !ovl70;
+                    statusMsg = ovl70 ? "Dodane stacje LoRa APRS 70 cm (O = ukryj)" : "Tylko stacje APRS 2 m (O = + LoRa)";
+                } else if (!mesh && !fox && !sonde && !satOn) {
+                    ovl2m = !ovl2m;
+                    statusMsg = ovl2m ? "Dodane stacje APRS 2 m - romby (O = ukryj)" : "Tylko LoRa APRS (O = + stacje 2 m)";
+                } else {
+                    break;
+                }
+                ovlSave();
+                break;
             case 't': case 'T':                         // 17.11: tryb dzienny / nocny (zapamietany)
                 mapDay = !mapDay;
                 mapLevelSave();
                 statusMsg = mapDay ? "Tryb DZIENNY (jasne tlo)   T = nocny" : "Tryb NOCNY (ciemne tlo)   T = dzienny";
                 break;
-            case 13:                                    // ENTER: schowaj opis / wybierz stacje najblizej srodka
+            case 13:                                    // ENTER: szczegoly wybranej stacji (21.11 - bylo P)
+                if (satOn) {                            // 21.11: srodek satelita / QTH na zmiane
+                    satOnSat = !satOnSat;
+                    cLat = satOnSat ? satLa : satQLa;
+                    cLon = satOnSat ? satLo : satQLo;
+                    follow = false;
+                    statusMsg = satOnSat ? "Srodek na satelicie (ENTER = QTH)" : "Srodek na QTH (ENTER = satelita)";
+                    break;
+                }
+                #ifdef HAS_MESH
+                    if (mesh) {
+                        meshEnter();
+                        break;
+                    }
+                #endif
                 if (sonde && sel < 0) {                 // mapa sondy: srodek na sondzie (sledzenie)
                     if (sdHave) {
                         followSonde = true;
@@ -2234,24 +3761,26 @@ namespace MAP_Utils {
                     } else {
                         statusMsg = "Brak pozycji sondy";
                     }
-                } else if (sel >= 0) {
-                    sel = -1;
+                } else if (fox) {
+                    statusMsg = "Mapa lisa: srodek = Ty, K kasuje kratki";
+                } else if (sel >= 0 && sel < stN) {     // 21.11 (uzytkownik): ENTER = szczegoly wybranej (bylo P), jak
+                    detailOn = true;                    // mapy MESH i APRS 2m; wybor: B/N albo stukniecie (opis u gory)
+                    drawStationDetail();
+                    return;
                 } else {
-                    int best = -1;
-                    float bd = 40.0f * 40.0f;
-                    setScale();
-                    for (int i = 0; i < stN; i++) {
-                        float x = (float)((st[i].lon - cLon) * kx), y = (float)((st[i].lat - cLat) * ky);
-                        if (x * x + y * y < bd) {
-                            bd = x * x + y * y;
-                            best = i;
-                        }
-                    }
-                    if (best >= 0) sel = best;
-                    else statusMsg = "Brak stacji przy srodku (N/B: kolejne stacje)";
+                    statusMsg = "Wybierz stacje: B/N albo stukniecie palcem";
                 }
                 break;
-            case 8: case 27: case 'q': case 'Q': exit(); return;
+            case 8: case 27: case 'q': case 'Q':
+                if (lst && lstMap) {                    // 21.11: mapa otwarta z listy stacji LoRa - powrot do listy
+                    lstMap = false;
+                    statusMsg = "";
+                    dirty = true;
+                    scrInvalidate();
+                    return;
+                }
+                exit();
+                return;
             default: return;
         }
         dirty = true;
@@ -2299,12 +3828,12 @@ namespace MAP_Utils {
         float nm = mpp / pzS;
         txt(3, 2, "ZOOM " + String(pzS, 2) + "x", 0xFFFF);
         txt(3, 12, (nm >= 10 ? String((int)lroundf(nm)) : String(nm, 1)) + " m/px po puszczeniu palcow", 0xFFE0);
-        TFTCANVAS_Utils::pushRegion(0, 0, 320, MAP_H);
+        scrPushRegion(0, 0, 320, MAP_H);
         pzDrawMs = millis();
     }
 
     void pinch(uint8_t ev, int16_t x1, int16_t y1, int16_t x2, int16_t y2) {     // 0 drugi palec, 1 ruch, 2 koniec
-        if (!active) return;
+        if (!active || (lst && !lstMap) || trs || navMode) return;     // 29.11: TRASY / nawigacja bez zoomu palcami
         menuTime = millis();
         if (ev == 2) {
             if (!pzOn) return;
@@ -2357,6 +3886,24 @@ namespace MAP_Utils {
         // maja w tabeli dotyku y 0-28) - mapa liczy w ukladzie ekranu
         y = (uint16_t)(y >= 240 ? 0 : 240 - y);
         if (y > 239) y = 239;
+        if (lst && !lstMap) {                       // 21.11: lista stacji LoRa - stukniecie wybiera / otwiera
+            if (ev == 2) lstTouch(x, y);
+            return;
+        }
+        #ifdef HAS_ROUTES
+        if (trs) {                                  // 29.11: TRASY - wybor wiersza / otwarcie
+            if (infoOn) {
+                if (ev == 2) { infoOn = false; ROUTE_Utils::screenInvalidate(); }
+                return;
+            }
+            ROUTE_Utils::screenTouch(ev, x, y);
+            return;
+        }
+        if (navMode) {                              // nawigacja: srodek = znacznik (bez przesuwania palcem)
+            if (ev == 2 && infoOn) { infoOn = false; dirty = true; }
+            return;
+        }
+        #endif
         if (infoOn || askClear || detailOn) {       // INFO / pytanie / ekran P: stukniecie zamyka (pytanie = nie)
             if (ev == 2) {
                 if (askClear) statusMsg = "Nie czyszcze";
@@ -2381,14 +3928,16 @@ namespace MAP_Utils {
         #endif
         if (tDownY >= MAP_H) return;                    // pasek dolny (kciuk przy kulce): bez dotyku
         if (tDownY < topH()) {                          // pasek gorny: stukniecie zamyka opis stacji
-            if (ev == 2 && !tDrag && (sel >= 0 || selTx >= 0)) {
+            if (ev == 2 && !tDrag && (sel >= 0 || selTx >= 0 || meshSel >= 0)) {
                 sel   = -1;
                 selTx = -1;
+                meshSel = -1;
                 dirty = true;
             }
             return;
         }
         if (ev == 1) {                                  // przeciaganie palcem = przesuwanie mapy
+            if (fox) return;                            // 21.11: mapa lisa - srodek zawsze na mnie
             // 14.11 (uzytkownik: "nie umiem kliknac na stacje"): palec przy stuknieciu drga o kilka-kilkanascie px,
             // prog 12 px (suma) zamienial stukniecie w przeciaganie - teraz dopiero powyzej 18 px odleglosci
             int ddx = (int)x - tDownX, ddy = (int)y - tDownY;
@@ -2410,12 +3959,24 @@ namespace MAP_Utils {
             return;
         }
         if (durMs > 1200) return;                       // stukniecie (tez dluzsze przytrzymanie palca)
+        #ifdef HAS_MESH
+            if (mesh) {                                 // 20.11: mapa MESH - stukniecie wybiera wezel
+                meshTap(x, y);
+                dirty = true;
+                return;
+            }
+        #endif
+        if (fox) {                                      // 21.11: mapa lisa - bez stacji i moich ramek
+            dirty = true;
+            return;
+        }
         {                                               // stacja: kropka do 30 px albo jej napis; inaczej schowaj opis
             setScale();
             int best = -1;
             float bd = 30.0f * 30.0f;
             for (int i = 0; i < stN; i++) {
-                float px = CX + (float)((st[i].lon - cLon) * kx), py = CY - (float)((st[i].lat - cLat) * ky);
+                float px, py;
+                proj(st[i].lat, st[i].lon, px, py);
                 float dx = px - x, dy = py - y, dd = dx * dx + dy * dy;
                 float w = strlen(st[i].call) * 6.0f;
                 bool onLabel = x >= px - 6 && x <= px + 11 + w && y >= py - 12 && y <= py + 12;
@@ -2429,7 +3990,8 @@ namespace MAP_Utils {
             float bt = 12.0f * 12.0f;
             for (int k = txN - 1; txp && k >= 0; k--) {     // od najnowszej: kropki w tym samym miejscu = najnowsza
                 int idx = (txHead - txN + txCap + k) % txCap;
-                float px = CX + (float)((txp[idx].lo * 1e-6 - cLon) * kx), py = CY - (float)((txp[idx].la * 1e-6 - cLat) * ky);
+                float px, py;
+                proj(txp[idx].la * 1e-6, txp[idx].lo * 1e-6, px, py);
                 float dd = (px - x) * (px - x) + (py - y) * (py - y);
                 if (dd < bt) {
                     bt = dd;
@@ -2475,6 +4037,10 @@ namespace MAP_Utils {
     void joystick(char key) {
         uint8_t k = (uint8_t)key;
         uint32_t t = millis();
+        if ((lst && !lstMap) || trs) {              // 21.11: lista stacji LoRa - kazdy krok kulki (jak lista 2 m); 29.11 TRASY
+            joyPush(k);
+            return;
+        }
         const bool dirKey = k == 180 || k == 181 || k == 182 || k == 183;
         if (dirKey && t - joyMoveMs > 1500) {       // kulka spoczywala: pojedynczy krok nie przesuwa
             if (!(joyArmKey == k && t - joyArmMs < 600)) {
@@ -2518,6 +4084,24 @@ namespace MAP_Utils {
         if (!(cLat > -85.0 && cLat < 85.0 && cLon > -180.0 && cLon < 180.0)) { cLat = 52.0; cLon = 19.0; }
     }
 
+    #ifdef DEV_DIAG
+    void diagView(double la, double lo, float m) {      // 21.11 #MAPVIEW: widok mapy (naprawa po tescie)
+        cLat = la;
+        cLon = lo;
+        if (m >= 2.0f && m <= 4096.0f) mpp = m;
+        follow = true;
+        viewLoaded = true;
+        Preferences pr;
+        pr.begin("mapa", false);
+        pr.putDouble("lat", cLat);
+        pr.putDouble("lon", cLon);
+        pr.putFloat("mpp", mpp);
+        pr.putBool("fol", follow);
+        pr.end();
+        if (active) dirty = true;
+    }
+    #endif
+
     void saveView() {
         Preferences pr;
         pr.begin("mapa", false);
@@ -2559,18 +4143,33 @@ namespace MAP_Utils {
         menuDisplay = 0;
         statusMsg   = "";
         dirty       = true;
-        TFTCANVAS_Utils::invalidate();
+        scrInvalidate();
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "mapa wlaczona (stacji %d)", stN);
     }
 
     void exit() {
         if (!active) return;
+        if (navMode && navPrevMpp > 0) mpp = navPrevMpp;     // 29.11: zoom sprzed nawigacji do zapisu widoku
+        trs = routeOn = navRoute = navFromTrs = false;
+        navMode = 0;
+        rotOn = false;
+        rotC = 1.0f;
+        rotS = 0.0f;
+        rotDeg = 0.0f;
+        CYv = CY;
+        navPrevMpp = 0;
         saveView();
         active = false;
         fox    = false;
         sonde  = false;
+        satOn  = false;
+        mesh   = false;
+        meshSel = -1;
         followSonde = false;
-        TFTCANVAS_Utils::invalidate();
+        lst = lstMap = lstDet = lstAsk = false;         // 21.11: lista stacji LoRa
+        scrInvalidate();
+        scrHookPush = nullptr;                          // 21.11: haki modulu tylko na czas tej mapy
+        scrHookInv  = nullptr;
         menuDisplay = 0;
         menuTime    = millis();
         refreshDisplayTime = 0;                         // ekran trackera od razu
@@ -2582,8 +4181,9 @@ namespace MAP_Utils {
         foxLvl = -140.0f;
         enter();
         fox = true;
-        double la, lo;
-        if (ownPos(la, lo)) follow = true;              // srodek na mnie
+        sel = -1;                                       // 21.11: mapa lisa bez stacji APRS
+        selTx = -1;
+        follow = true;                                  // srodek na mnie (zawsze)
         if (!heatN && mpp > 32.0f) mpp = 8.0f;          // nowe polowanie: widok ok. 2,5 km
         dirty = true;
     }
@@ -2616,6 +4216,119 @@ namespace MAP_Utils {
     void sondeEnd() {
         exit();
     }
+
+    #ifdef HAS_MESH
+    void meshBeginProv(int focus);
+
+    void meshBegin(int focus) {                         // 20.11: z listy MESH (M) - wezly z pozycja zamiast stacji APRS
+        mapProv = 0;
+        scrHookPush = nullptr;
+        scrHookInv  = nullptr;
+        meshBeginProv(focus);
+    }
+
+    void aprs2Begin(int focus, void (*pushFn)(int, int, int, int), void (*invFn)()) {   // 21.11: stacje APRS 2 m
+        mapProv = 1;
+        scrHookPush = pushFn;
+        scrHookInv  = invFn;
+        meshBeginProv(focus);
+    }
+
+    void meshBeginProv(int focus) {
+        enter();
+        mesh  = true;
+        sel   = -1;
+        selTx = -1;
+        meshSel = -1;
+        meshLoad();
+        double la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+        auto add = [&](double la, double lo) {
+            la0 = min(la0, la); la1 = max(la1, la);
+            lo0 = min(lo0, lo); lo1 = max(lo1, lo);
+        };
+        if (focus >= 0 && focus < mnN) {                // 21.11 (uzytkownik): M ze szczegolow = ten wezel na srodku,
+            meshPick(focus);                            // sensowny zoom (128 m/px = ok. 40 km szerokosci)
+            cLat = mn[focus].lat;
+            cLon = mn[focus].lon;
+            mpp = 128.0f;
+            follow = false;
+            dirty = true;
+            return;
+        } else {
+            // 21.11: pojedyncze dalekie pozycje (MQTT, bledne GPS) oddalaly mape do calej Polski, a okolica byla plama.
+            // Kadr na skupisko: moja pozycja albo srednia z odrzucaniem wezlow > 150 km; reszta widoczna po oddaleniu (Z).
+            auto km = [](double a1, double o1, double a2, double o2) {
+                const double dy = (a2 - a1) * 111.132, dx = (o2 - o1) * 111.32 * cos((a1 + a2) * 0.5 * DEG_TO_RAD);
+                return sqrt(dx * dx + dy * dy);
+            };
+            double ca = 0, co = 0;
+            bool have = ownPos(ca, co);
+            int vN = 0;                                 // 21.11: tylko pozycje na Ziemi (uszkodzone dane nie przestawia mapy)
+            for (int i = 0; i < mnN; i++)
+                if (fabs(mn[i].lat) <= 90.0 && fabs(mn[i].lon) <= 180.0) vN++;
+            if (!have && vN) {
+                for (int i = 0; i < mnN; i++) {
+                    if (fabs(mn[i].lat) > 90.0 || fabs(mn[i].lon) > 180.0) continue;
+                    ca += mn[i].lat;
+                    co += mn[i].lon;
+                }
+                ca /= vN;
+                co /= vN;
+                for (int it = 0; it < 3; it++) {
+                    double sa = 0, so = 0;
+                    int k = 0;
+                    for (int i = 0; i < mnN; i++)
+                        if (km(ca, co, mn[i].lat, mn[i].lon) <= 150.0) {
+                            sa += mn[i].lat;
+                            so += mn[i].lon;
+                            k++;
+                        }
+                    if (!k) break;
+                    ca = sa / k;
+                    co = so / k;
+                }
+                have = true;
+            }
+            int inN = 0;
+            for (int i = 0; i < mnN; i++)
+                if (fabs(mn[i].lat) <= 90.0 && fabs(mn[i].lon) <= 180.0 && (!have || km(ca, co, mn[i].lat, mn[i].lon) <= 150.0)) {
+                    add(mn[i].lat, mn[i].lon);
+                    inN++;
+                }
+            if (!inN)
+                for (int i = 0; i < mnN; i++)
+                    if (fabs(mn[i].lat) <= 90.0 && fabs(mn[i].lon) <= 180.0) add(mn[i].lat, mn[i].lon);
+        }
+        double la, lo;
+        if (ownPos(la, lo)) add(la, lo);
+        if (la1 >= la0) {                               // srodek i skala tak, zeby wszystko sie zmiescilo
+            cLat = (la0 + la1) / 2.0;
+            cLon = (lo0 + lo1) / 2.0;
+            const double dn = (la1 - la0) * 111132.0, de = (lo1 - lo0) * 111320.0 * cos(cLat * DEG_TO_RAD);
+            const float need = (float)max(de / 280.0, dn / (double)(MAP_H - topH() - 30));
+            float m = 4.0f;
+            while (m < need && m < 4096.0f) m *= 2.0f;
+            mpp = m;
+            follow = false;
+        }
+        dirty = true;
+    }
+
+    void meshEnd() {
+        exit();
+    }
+
+    bool meshSelected(uint32_t& id, uint8_t& net) {
+        if (meshSel < 0 || meshSel >= mnN) return false;
+        id = meshSelId;
+        net = meshSelNet;
+        return true;
+    }
+
+    void meshRefresh() {                                // nowy wezel / pozycja: przerysuj
+        if (active && mesh) dirty = true;
+    }
+    #endif
 
     #ifdef DEV_DIAG
     void diagAge(int minutes, const String& call) {         // #MAPAGE min [znak|*]: test znikania
@@ -2712,7 +4425,7 @@ namespace MAP_Utils {
         Serial.printf("#MAPST stacji %d/%d zegar %d slad %d ramek %d praca %u\n", stN, stCap, clockOk() ? 1 : 0, trkN, txN, (unsigned)opNow());
         Serial.printf("#MAP slad %d/%d, kratki %d/%d (%.4f MHz), plik %s, sonda %d pkt, mapa %s\n", trkN, trkCap, heatN, heatCap,
                       heatHz / 1e6, SPIFFS.exists(HEAT_FILE) ? "jest" : "brak", sdN,
-                      mapState == 1 ? (hasLv2 ? "TDMAP02" : "TDMAP01") : (mapState == 0 ? "brak/blad" : "nieotwarta"));
+                      mapState == 1 ? (v3 ? "TDMAP03" : (hasLv2 ? "TDMAP02" : "TDMAP01")) : (mapState == 0 ? "brak/blad" : "nieotwarta"));
         Serial.printf("#MAPJOY pojedyncze_kroki_kulki_odrzucone=%lu\n", (unsigned long)joyIgnored);
     }
     #endif
@@ -2725,6 +4438,20 @@ namespace MAP_Utils {
             processKey((char)k);
             if (!active) return;
         }
+        if (lst && !lstMap) {                           // 21.11: lista stacji LoRa
+            lstLoop();
+            return;
+        }
+        #ifdef HAS_ROUTES
+        if (trs) {                                      // 29.11: TRASY
+            if (infoOn) return;
+            const uint32_t t = millis();
+            if ((int32_t)(popupUntilMs - t) > 0) { trsPop = true; return; }     // okienko wiadomosci: TRASY po nim
+            if (trsPop) { trsPop = false; ROUTE_Utils::screenInvalidate(); }
+            if (ROUTE_Utils::screenDirty()) ROUTE_Utils::screenDraw();
+            return;
+        }
+        #endif
         if (pzOn || infoOn || detailOn) return;     // zoom palcami / INFO / ekran P: bez rysowania mapy
         uint32_t now = millis();
         if (heatPendN && now - heatFlushMs > 10000) heatFlush();     // zapis polowania co 10 s
@@ -2736,6 +4463,13 @@ namespace MAP_Utils {
             statusMsg = "";                             // po 3 s z powrotem legenda klawiszy
             dirty = true;
         }
+        #ifdef HAS_ROUTES
+        if (navMode) {                                  // 29.11: nawigacja / odtwarzanie (odtwarzanie ~3 klatki/s)
+            if (navMode == 2) ROUTE_Utils::replayTick();
+            if (dirty || now - lastDrawMs >= (navMode == 2 ? 330UL : 1000UL)) drawNav();
+            return;
+        }
+        #endif
         if (follow && now - lastDrawMs > 1000) {        // sledzenie: przerysuj, gdy odjechalem o 3 px
             double la, lo;
             if (ownPos(la, lo)) {
@@ -2744,7 +4478,7 @@ namespace MAP_Utils {
                 if (dx * dx + dy * dy > 9.0f) dirty = true;
             }
         }
-        if (dirty || now - lastDrawMs > ((fox || sonde) ? 1000UL : 5000UL)) draw();   // co 5 s; lis i sonda co 1 s
+        if (dirty || now - lastDrawMs > ((fox || sonde || satOn) ? 1000UL : (mesh ? 10000UL : 5000UL))) draw();   // co 5 s; lis i sonda co 1 s, MESH co 10 s (w czasie rysowania radio nie slucha)
     }
 
 }

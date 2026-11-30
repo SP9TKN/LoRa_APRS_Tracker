@@ -24,6 +24,7 @@
 #include <Arduino.h>
 #include <SPIFFS.h>
 #include <WiFi.h>
+#include "board_pinout.h"
 
 
 namespace WEB_Utils {
@@ -37,6 +38,10 @@ namespace WEB_Utils {
     void handleBootstrapScript(AsyncWebServerRequest *request);
 
     void setup();
+    #ifdef HAS_WEBAPP
+        void setupApp(AsyncWebHandler* extra);  // 22.11: strona WWW w tle: "/" = aplikacja, "/konfig" = panel, + WebSocket
+        void end();
+    #endif
     void addReceivedPacket(const String& text, int rssi, float snr);   // tryb WWW: pakiet dla strony
     void serviceBeacon();                                               // tryb WWW: beacon zamowiony ze strony
 

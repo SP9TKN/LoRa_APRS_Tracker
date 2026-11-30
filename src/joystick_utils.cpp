@@ -48,10 +48,21 @@
 #ifdef HAS_GAME
     #include "game_utils.h"             // 20.11: Dodatki -> Wyscigi
 #endif
+#ifdef HAS_MESH
+    #include "mesh_utils.h"             // 20.11: Dodatki -> Mesh
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"            // 21.11: APRS 2m
+#endif
+#endif
+#ifdef HAS_SAT
+    #include "sat_utils.h"              // 21.11: Dodatki -> Satelity
+#endif
+#include <Preferences.h>                // 29.11: Konfiguracja -> Kulka (NVS "kulka")
 
 extern  int                     menuDisplay;
 extern  uint32_t                refreshDisplayTime;
 extern  Configuration           Config;
+extern  uint8_t                 wwwNoteKind;        // 23.11: okienko stanu WiFi (menu_utils) - ruch kulki zamyka
 
 bool    exitJoystickInterrupt  = false;
 volatile uint32_t joyIsrCount  = 0;     // wszystkie wejscia do przerwan kulki (pomiar w petli glownej)
@@ -68,6 +79,7 @@ typedef void (*DirectionFunc)();
         const uint16_t      DIR_GAP_MS[4]       = {130, 130, 250, 250}; // gora, dol, lewo, prawo (11.11: 80 = za agresywnie)
         const uint8_t       EDGES_PER_STEP      = 2;                    // krok co pelny impuls czujnika (2 zmiany stanu)
         volatile uint8_t    edgeCnt[4]          = {0, 0, 0, 0};
+        uint32_t            blockedCount        = 0;        // 29.11: ruchy / kliki zablokowane trybem "tylko pisanie"
         volatile uint32_t   lastDirMs[4]        = {0, 0, 0, 0};
         volatile uint32_t   lastAnyMs           = 0;
         volatile int8_t     lastDir             = -1;
@@ -116,9 +128,77 @@ typedef void (*DirectionFunc)();
             dirHead = next;
         }
 
+        // ------------------------------------------------------------ 29.11: Konfiguracja -> Kulka (zawsze / tylko pisanie)
+        int8_t      typOnly = -1;               // -1 = nie wczytane z NVS
+
+        bool typingOnly() {
+            if (typOnly < 0) {
+                typOnly = 0;
+                Preferences p;
+                if (p.begin("kulka", true)) {
+                    typOnly = p.getBool("pis", false) ? 1 : 0;
+                    p.end();
+                }
+            }
+            return typOnly == 1;
+        }
+
+        void setTypingOnly(bool on) {
+            typOnly = on ? 1 : 0;
+            Preferences p;
+            if (p.begin("kulka", false)) {
+                p.putBool("pis", on);
+                p.end();
+            }
+        }
+
+        bool textEntryNow() {                   // kolejnosc jak przy rozdzielaniu kierunkow (pocsagJoystick)
+            #ifdef HAS_GAME
+                if (GAME_Utils::isActive()) return false;
+            #endif
+            #ifdef HAS_MESH
+                if (MESH_Utils::isActive()) return MESH_Utils::textEntry();         // nazwa kanalu MeshCore
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) return APRS2_Utils::textEntry();       // wlasna czestotliwosc (MHz)
+            #endif
+            #ifdef HAS_RADIO70
+                if (RADIO70_Utils::isActive()) return RADIO70_Utils::textEntry();   // wpisywanie MHz
+            #endif
+            #ifdef HAS_SSTV
+                if (SSTV_Utils::isActive()) return SSTV_Utils::textEntry();
+            #endif
+            #ifdef HAS_SPECTRUM
+                if (SPECTRUM_Utils::isActive()) return SPECTRUM_Utils::textEntry();
+            #endif
+            #ifdef HAS_POCSAG
+                if (POCSAG_Utils::isActive()) return POCSAG_Utils::textEntry();     // tresc wiadomosci, RIC, MHz
+            #endif
+            #ifdef HAS_VOICE
+                if (VOICE_Utils::screenActive()) return VOICE_Utils::textEntry();   // znak adresata, MHz
+            #endif
+            #ifdef HAS_SAT
+                if (SAT_Utils::isActive()) return SAT_Utils::textEntry();           // haslo WiFi (TLE)
+            #endif
+            #ifdef HAS_MAP
+                if (MAP_Utils::isActive()) return MAP_Utils::textEntry();         // 29.11: TRASY - nazwa trasy
+            #endif
+            #ifdef HAS_GPSINFO
+                if (GPSINFO_Utils::isActive()) return false;
+            #endif
+            #ifdef HAS_WIFIBT
+                if (WIFIBT_Utils::isActive()) return WIFIBT_Utils::textEntry();     // haslo do testu polaczenia
+            #endif
+            return KEYBOARD_Utils::trackerTextEntry();                             // menu trackera: znak, wiadomosc, status
+        }
+
+        bool physBlocked() { return typingOnly() && !textEntryNow(); }
+
+        void noteBlocked() { blockedCount++; }
+
         void joystickHandler(DirectionFunc directionFunc) {
-            if (menuDisplay == 9200) {                  // 14.11: INFO ekranu glownego - kulka zamyka
-                menuDisplay = 0;
+            if (menuDisplay == 9200 || menuDisplay == 9201) {      // INFO ekranu glownego: kulka w prawo = strona 2,
+                menuDisplay = (menuDisplay == 9200 && directionFunc == BUTTON_Utils::longPress1) ? 9201 : 0;   // reszta zamyka
                 refreshDisplayTime = 0;
                 return;
             }
@@ -137,6 +217,18 @@ typedef void (*DirectionFunc)();
             #ifdef HAS_GAME
                 if (GAME_Utils::isActive()) {           // 20.11: gra (juz w petli glownej - od razu)
                     GAME_Utils::joystick(key);
+                    return true;
+                }
+            #endif
+            #ifdef HAS_MESH
+                if (MESH_Utils::isActive()) {           // 20.11: Mesh (na mapie wezlow kulka idzie do mapy)
+                    MESH_Utils::joystick(key);
+                    return true;
+                }
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) {          // 21.11: APRS 2m (na mapie stacji kulka idzie do mapy)
+                    APRS2_Utils::joystick(key);
                     return true;
                 }
             #endif
@@ -170,6 +262,12 @@ typedef void (*DirectionFunc)();
                     return true;
                 }
             #endif
+            #ifdef HAS_SAT
+                if (SAT_Utils::isActive()) {            // 21.11: Satelity (na ich mapie kulka idzie do mapy)
+                    SAT_Utils::joystick(key);
+                    return true;
+                }
+            #endif
             #ifdef HAS_MAP
                 if (MAP_Utils::isActive()) {
                     MAP_Utils::joystick(key);
@@ -195,6 +293,7 @@ typedef void (*DirectionFunc)();
             static const char KEYS[4] = {(char)181, (char)182, (char)180, (char)183};
             if (d > 3) return;
             if (KEYBOARD_Utils::lockBlocks()) return;  // 15.11: blokada klawiatury (kulka i przeciagniecia tez)
+            wwwNoteKind = 0;
             if (pocsagJoystick(KEYS[d])) return;
             switch (d) {
                 case 0:  joystickHandler(KEYBOARD_Utils::upArrow); break;
@@ -208,6 +307,10 @@ typedef void (*DirectionFunc)();
             while (dirTail != dirHead) {
                 uint8_t d = dirQ[dirTail];
                 dirTail = (dirTail + 1) & 15;
+                if (physBlocked()) {                // 29.11: Konfiguracja -> Kulka "tylko pisanie" (dotyk / WWW osobno)
+                    blockedCount++;
+                    continue;
+                }
                 direction(d);
             }
         }
@@ -219,6 +322,12 @@ typedef void (*DirectionFunc)();
                 if (next == dirTail) return;
                 dirQ[dirHead] = d;
                 dirHead = next;
+            }
+
+            String diagState() {
+                return String("#JOYST tryb=") + (typingOnly() ? "pisanie" : "zawsze") + " pisanie_teraz=" +
+                       (textEntryNow() ? 1 : 0) + " zablokowanych=" + String((unsigned long)blockedCount) +
+                       " przerwan=" + String((unsigned long)joyIsrCount);
             }
         #endif
 

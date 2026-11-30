@@ -1,4 +1,4 @@
-# T-Deck Plus: LoRa APRS + POCSAG + GŁOS + WIDMO + SSTV + Radio70 + Wyścigi
+# T-Deck Plus: LoRa APRS + Trasy i nawigacja 2D + POCSAG + GŁOS + WIDMO + SSTV + MESH + Satelity + NPR
 
 > [!IMPORTANT]
 > **🇵🇱 Program jest w języku polskim:** menu, ekrany, strony INFO, panel WWW i instrukcja.
@@ -13,9 +13,90 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
 
 <p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus z tym programem"></p>
 
+## Nowości w wydaniu v2026-11-30
+
+### Trasy (KML) i nawigacja 2D
+
+| | | |
+|:---:|:---:|:---:|
+| ![Trasy](docs/screenshots/20_routes_list.png)<br>**TRASY — zapisane trasy i przejazdy** | ![Szczegóły trasy](docs/screenshots/21_route_details.png)<br>**Szczegóły — wykres prędkości i wysokości** | ![Mapa trasy](docs/screenshots/22_route_map.png)<br>**Trasa na mapie w kolorach prędkości** |
+| ![Odtwarzanie, kierunek u góry](docs/screenshots/23_replay_heading_up.png)<br>**Odtwarzanie — kierunek u góry (mapa się obraca)** | ![Odtwarzanie, północ u góry](docs/screenshots/24_replay_north_up.png)<br>**Odtwarzanie — północ u góry** | ![Nawigacja na żywo](docs/screenshots/25_live_navigation.png)<br>**Nawigacja na żywo w czasie nagrywania** |
+| ![Zapis nagrania](docs/screenshots/26_recording_save.png)<br>**Zapis nagranej trasy** | ![Nawigacja po trasie](docs/screenshots/27_navigation_along_route.png)<br>**Nawigacja po zapisanej trasie** | ![Kulka](docs/screenshots/29_trackball_option.png)<br>**Konfiguracja → Kulka** |
+
+- **TRASY** (mapa → **R**): zapisane trasy (pomarańczowa kropka) i przejazdy brane same z Twojego śladu GPS
+  (zielona kropka, nowy przejazd po postoju dłuższym niż 15 minut). **N** = nagrywanie start / stop — nagranie
+  dostaje nazwę z klawiatury i zostaje w T-Decku; **Z** zapisuje dowolny przejazd na stałe; **K** usuwa
+  zapisaną trasę albo jeden przejazd (z pytaniem; reszta śladu zostaje).
+- **KML dekoduje sam T-Deck:** `gx:Track` z czasem, wysokością i wszystkimi tablicami danych (prędkość, kurs,
+  satelity, HDOP, tętno…), `LineString`, `MultiTrack`, punkty z nazwą i opisem, foldery, CDATA. Jednostkę
+  prędkości z pliku program rozpoznaje sam (km/h, m/s albo węzły — porównanie z prędkością z punktów); gdy
+  w pliku prędkości nie ma, jest liczona. Trasy zapisują się zwięźle (ok. 11 bajtów na punkt).
+- **Szczegóły:** data i godziny, czas całkowity i w ruchu, dystans, prędkość średnia / w ruchu / max,
+  wysokości, podjazdy i zjazdy, pola danych z pliku, wykres prędkości (kolory) z wysokością (biała linia).
+- **Odtwarzanie jako nawigacja 2D** (**O**): znacznik jedzie po trasie w rytmie zapisanego czasu; **ENTER**
+  pauza, **Y / U** wolniej / szybciej (×1 … ×200), **A / D** minuta wstecz / dalej, postoje dłuższe niż minuta
+  przeskakuje. U góry duża prędkość, godzina, data, kurs i wysokość punktu; przejechana część w kolorach,
+  reszta przygaszona.
+- **P = północ u góry albo adaptacyjna północ:** przy adaptacyjnej mapa płynnie obraca się za kierunkiem jazdy
+  (od 5 km/h), na postoju zostaje ostatni kierunek; kompas w rogu pokazuje północ, napisy zostają poziomo.
+- **Nawigacja na żywo** (mapa → **V**): ten sam widok z GPS — prędkość, kurs, dystans i czas od włączenia;
+  po wybranej trasie także ile zostało do końca i jak daleko jesteś od trasy.
+
+### Panel WWW: trasy i KML
+
+| | |
+|:---:|:---:|
+| ![Podgląd trasy w panelu](docs/screenshots/31_web_route_viewer.jpg)<br>**Pliki → Trasy i KML — trasa na mapie T-Decka** | ![Obraz z eksportu](docs/screenshots/33_route_image_1080x1920.jpg)<br>**„Zapisz obraz PNG” — format telefonu** |
+
+![Obraz z eksportu 1920x1080](docs/screenshots/32_route_image_1920x1080.jpg)
+
+- Lista tras z T-Decka z przyciskami **Pokaż**, **KML**, **Zapisz** i **Usuń**; **Wyślij KML do T-Decka**
+  (T-Deck sam go dekoduje i zapisuje jako trasę); **Otwórz KML z komputera** działa bez wysyłania (też `.kmz`).
+- Podgląd rysuje trasę na **mapie z pamięci T-Decka** (bez internetu, także w sieci T-Decka): kolor wg
+  prędkości albo wysokości, statystyka, wykres prędkości i wysokości, najechanie na trasę albo wykres
+  pokazuje wszystkie dane punktu, odtwarzanie, tabela wszystkich punktów i eksport CSV.
+- **Zapisz obraz PNG:** 1920×1080, 1080×1080, 1080×1920 (telefon) albo 3840×2160 — mapa z kolorową trasą,
+  tytuł, data, statystyka, legenda i wykres.
+- KML pobrany z T-Decka ma czas, wysokość, prędkość, kurs i wszystkie tablice danych — Google Earth pokaże
+  suwak czasu.
+
+### Inne nowe moduły od 20.11.2026
+
+| | |
+|:---:|:---:|
+| ![NPR](docs/screenshots/30_npr.png)<br>**NPR — przesyłanie pliku, 2GFSK 300 kb/s** | ![Konfiguracja](docs/screenshots/28_config_power_trackball.png)<br>**Konfiguracja — moc LoRa i kulka** |
+
+- **MESH** (**E**): odbiornik **Meshtastic i MeshCore** jednocześnie (tylko odbiór) — preset program znajduje
+  sam; lista węzłów z telemetrią, wiadomości z kanałów publicznych (z reakcjami i odpowiedziami), pakiety,
+  historia węzła i mapa węzłów; 500 węzłów zostaje po restarcie.
+- **SATELITY** (**Z**): satelity amatorskie z TLE (pobierane przez WiFi z CelesTrak) — najbliższe przeloty,
+  azymut / elewacja / odległość / Doppler na żywo, wykres biegunowy, ekran przelotu z wykresem elewacji, mapa
+  świata z zasięgiem i śladem; **R** = odsłuch satelity FM w Radio70, **Z** = odbiór SSTV z satelity, oba
+  z automatyczną poprawką Dopplera.
+- **APRS 2 m** (**A**, eksperyment): APRS AFSK 1200 na 144,800 MHz odbierany wprost przez SX1262 — poza jego
+  specyfikacją i przez tor anteny 433 MHz, więc tylko silne stacje; lista stacji z symbolami APRS, pakiety,
+  wiadomości, mapa. **U** = odbiornik FM na 2 m, **N** = lista stacji LoRa APRS z symbolami.
+- **Aplikacja WWW** (Konfiguracja → WiFi / WWW albo 3× klik kulki): podgląd ekranu T-Decka na żywo, przyciski
+  z paska skrótów ekranu z opisami, klawiatura T-Decka, kulka i dotyk; **Pliki** (obrazy SSTV, trasy, KML),
+  **WiFi** (sieci domowe — panel działa też w Twojej sieci domowej), dawny panel konfiguracji.
+- **NPR — New Packet Radio** (panel WWW → NPR): T-Deck pracuje w sieci zgodnej z NPR-70 jako klient albo
+  master — 2GFSK 100 / 180 / 300 kb/s, IP przez radio, czat z potwierdzeniem doręczenia i przesyłanie plików,
+  T-Deck ↔ T-Deck i z modemami NPR-70 / NPRv2. **Turbo** między dwoma T-Deckami: GFSK 300 kb/s punkt-punkt,
+  ok. 30 kB/s. Turbo i przekazywanie przez modem wymagają eksperymentalnego firmware'u modemu, którego
+  **nie ma** w tym repozytorium — ze zwykłym modemem T-Deck używa zwykłego NPR. Eksperymentalny klient STNC
+  dla modemów NPRv2 jest na stronie `/modem`.
+- **Konfiguracja → Moc LoRa** (10 / 14 / 17 / 20 / 22 dBm, od razu, osobno dla profilu LoRa) i **Konfiguracja →
+  Kulka: zawsze / tylko pisanie** — przy *tylko pisanie* kulka (toczenie i klik) działa tylko przy wpisywaniu
+  tekstu (znak, wiadomość, status, częstotliwość, hasło, nazwa trasy), więc wstrząsy w samochodzie nie
+  przesuwają map i menu; przytrzymanie kulki w GŁOSIE dalej nagrywa. Dotyk i panel WWW działają jak dotąd.
+- **Więcej miejsca i niezawodność:** nowy układ pamięci (program 5,75 MB) i zwięźlejszy zapis mapy (TDMAP03,
+  ta sama treść, ok. 19 % mniej); każdy zapis do pamięci plików jest sprawdzany; poprawiony zawis w APRS 2 m;
+  strażnik pętli głównej z zapisem przyczyny restartu.
+
 ## Zrzuty ekranu
 
-Zrzuty zrobione na T-Decku przez USB. Treść wiadomości i znaki innych stacji są zamazane.
+Zrzuty zrobione na T-Decku przez USB. Treść wiadomości i znaki innych stacji są zamazane; trasy na zrzutach
+to dane testowe.
 
 | | | |
 |:---:|:---:|:---:|
@@ -75,6 +156,11 @@ Wszystkie tryby są w **6. Dodatki**; w nawiasie skrót z ekranu głównego. Na 
 | **SSTV** (S) | Odbiór (z Radio70 lub mikrofonu) i nadawanie obrazów SSTV: Martin M1, Scottie S1, Robot 36, PD90 z nagłówkiem VIS; pamięci częstotliwości wspólne z Radio70 |
 | **Dekoder ISM** (T) | Czujniki temperatury, stacje pogody, piloty: **N** = częstotliwość (433,92 / 433,42 / 868,3 / 315 MHz), **F** = modulacja na tej częstotliwości — OOK (dekodery rtl_433), FSK Bresser 7w1, FSK Ecowitt / Fine Offset; wykresy pogody, lista 24 h |
 | **Wyścigi** (J) | Auta z góry na prawdziwych ulicach z mapy: trening z rywalami komputera albo 2–4 T-Decki przez radio (opis wyżej) |
+| **Trasy** (mapa → R) | Zapisane trasy i przejazdy ze śladu GPS, KML dekodowany w T-Decku, nagrywanie, odtwarzanie jako nawigacja 2D, nawigacja po trasie (opis wyżej) |
+| **Nawigacja** (mapa → V) | Nawigacja 2D na żywo z GPS, północ u góry albo adaptacyjna |
+| **MESH** (E) | Odbiornik Meshtastic i MeshCore: węzły, wiadomości, pakiety, mapa węzłów |
+| **Satelity** (Z) | Przeloty, azymut / elewacja / Doppler na żywo, mapa świata, odbiór FM i SSTV z poprawką Dopplera |
+| **APRS 2 m** (A) | Eksperymentalny odbiór APRS 144,800 MHz na SX1262; **U** = odbiornik FM 2 m; **N** = lista stacji LoRa |
 | **Informacje GPS** (G) | Satelity na niebie (wszystkie systemy), pozycja, wysokość, prędkość, lokator |
 | **Analizator WiFi / BT** | Sieci WiFi 2,4 GHz i urządzenia Bluetooth LE (także lokalizatory) |
 
@@ -102,8 +188,9 @@ Szczegółowa instrukcja obsługi: [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
 - Cyfry i znaki: **Alt** + klawisz (nadruk na klawiszach); **Shift + $** = `=`. W polach częstotliwości
   i RIC można literami: W E R S D F Z X C = 1…9, O = 0, M = kropka.
 - Skróty na ekranie głównym: **M** mapa, **P** POCSAG, **V** głos, **W** widmo, **R** Radio70, **S** SSTV,
-  **T** dekoder ISM, **G** informacje GPS, **J** wyścigi, **B** blokada klawiatury, **K** podświetlenie
-  klawiatury, **L** latarka; **D**, ENTER albo kulka w prawo = menu (cyfry 1–6 wybierają pozycję).
+  **T** dekoder ISM, **G** informacje GPS, **J** wyścigi, **E** MESH, **Z** satelity, **A** APRS 2 m,
+  **U** odbiornik 2 m, **N** lista stacji LoRa, **B** blokada klawiatury, **K** podświetlenie klawiatury,
+  **L** latarka; **D**, ENTER albo kulka w prawo = menu (cyfry 1–6 wybierają pozycję).
 
 **Kulka** — góra / dół / w lewo / w prawo; w menu trackera w prawo = dalej, w lewo = wstecz;
 klik = w dół, długie wciśnięcie = ENTER, 2× klik = wstecz.
@@ -119,9 +206,14 @@ klik = w dół, długie wciśnięcie = ENTER, 2× klik = wstecz.
 **Mapy** (mapa, mapa lisa, mapa sondy — tu dotyk działa zawsze)
 - **Z / X** oddal / przybliż (0,5 m … 4 km na piksel), kulka albo **W S A D** = przesuwanie, **C** = środek
   na mojej pozycji i śledzenie, **N / B** = następna / poprzednia stacja, **ENTER** = opis stacji najbliżej
-  środka, **K** = czyść mój ślad i ramki (z pytaniem), **Q** = wyjście;
+  środka, **K** = czyść mój ślad i ramki (z pytaniem), **R** = TRASY, **V** = nawigacja na żywo, **Q** = wyjście;
 - dotyk: stuknięcie w stację albo moją ramkę = opis, przeciąganie jednym palcem = przesuwanie,
   **dwa palce = zoom** (miejsce spod palców zostaje pod palcami).
+
+**Trasy i nawigacja** — lista: **W / S** wybór, **ENTER** szczegóły, **M** mapa, **O** odtwarzanie, **V** nawigacja
+po trasie, **N** nagrywanie / stop i zapis, **Z** zapisz przejazd, **K** usuń, **B / N** poprzednia / następna
+w szczegółach, **Q** wstecz. Odtwarzanie: **ENTER** pauza, **Y / U** tempo, **A / D** minuta wstecz / dalej,
+**Z / X** albo kulka góra / dół = zoom, **P** północ u góry / adaptacyjna.
 
 **Wyścigi** — **A / D** skręt (każde naciśnięcie skręca ok. 0,15 s; klawiatura T-Decka nie zgłasza
 puszczenia klawisza), **I** więcej gazu, **K** mniej gazu / hamulec (5 stopni, auto trzyma wybrany),
@@ -131,8 +223,9 @@ puszczenia klawisza), **I** więcej gazu, **K** mniej gazu / hamulec (5 stopni, 
 ## Wgrywanie
 
 Gotowy plik jest w zakładce **[Releases](../../releases)**: jeden obraz wgrywany **od adresu 0x0**
-(bootloader, partycje, program i mapa w jednym pliku). **Aktualizacja z wydania 19.11.2026:** wystarczy
-sam program **od adresu 0x10000** — ustawienia, ślad i wiadomości zostają.
+(bootloader, partycje, program i mapa w jednym pliku). **Aktualizacja z wydań 19.11 / 20.11.2026:** zmienił
+się układ pamięci (większy program, nowy zapis mapy), więc raz trzeba wgrać **cały obraz od 0x0**. Kolejne
+aktualizacje: sam program **od adresu 0x10000** — ustawienia, ślad, trasy i wiadomości zostają.
 
 > **Uwaga:** wgranie czyści pamięć T-Decka (znak, profile LoRa, ślad, wiadomości). Wcześniej zapisz
 > konfigurację: panel WWW → Administracja → Kopia zapasowa → Pobierz.
@@ -176,6 +269,10 @@ Testy na PC: [`test_pocsag/`](test_pocsag/) (koder / dekoder POCSAG) i [`test_vo
   z nowymi trybami.
 - Radio LoRa jest jedno: w POCSAG, GŁOS, WIDMO, Radio70, SSTV i dekoderze ISM tracker APRS stoi.
   Mapa i analizatory WiFi / BT radia nie zajmują.
+- Odbiór APRS 2 m używa SX1262 poniżej jego zakresu i przez tor anteny 433 MHz — to eksperyment, słychać
+  tylko silne stacje. Nie nadawaj na 2 m z tej płytki.
+- Przeloty satelitów wymagają danych TLE — pobieranych przez WiFi (sieć domowa albo hotspot telefonu).
+- Turbo i przekazywanie plików przez modem NPR wymagają eksperymentalnego firmware'u modemu, którego tu nie ma.
 - SX1262 nie ma demodulatora OOK — dekoder ISM składa impulsy z siły sygnału, więc łapie mniej
   niż odbiornik SDR z rtl_433.
 - Nadawanie (APRS, POCSAG, GŁOS, Radio70, SSTV) tylko z uprawnieniami krótkofalowca i na
@@ -192,6 +289,10 @@ Projekt jest forkiem i zostaje na licencji **GPL-3.0** (jak oryginał) — patrz
 - **PicoSSTV** — Jonathan P Dawson, DSP odbioru SSTV ([lib/sstv](lib/sstv/), MIT)
 - **ES7210** — sterownik Espressif ([lib/es7210](lib/es7210/), Espressif MIT)
 - Pomysł nadawania fonii przez SX1262 — QOkka-DSP, SP8ESA
+- **Sgp4** — Hopperpop, obliczanie przelotów satelitów ([lib/Sgp4](lib/Sgp4/), MIT)
+- **Symbole APRS** — zestaw symboli aprs.fi, Heikki Hannikainen OH7LZB ([hessu/aprs-symbols](https://github.com/hessu/aprs-symbols))
+- **Mapa świata** w Satelitach — [Natural Earth](https://www.naturalearthdata.com/) 1:110m (domena publiczna)
+- **Protokół NPR** — zgodny z NPR-70 New Packet Radio, Guillaume F4HDK
 - Mapa: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL
 
 **Narzędzia:** program powstał z pomocą [Claude Code](https://claude.com/claude-code) (Anthropic) — asystent AI

@@ -13,6 +13,8 @@
 
 #include "board_pinout.h"
 #include "wifibt_utils.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
+#include "display.h"                 // 22.11: komunikat "dziala strona WWW"
 
 #ifdef HAS_WIFIBT
 
@@ -47,6 +49,7 @@ namespace WIFIBT_Utils {
     bool        active   = false;
     uint8_t     mode     = WIFI;
     View        view     = V_WLIST;
+    bool textEntry() { return view == V_WPASS; }                                   // 29.11: Kulka "tylko pisanie"
     bool        infoOn   = false;
     volatile bool dirty  = true;
     uint32_t    drawMs   = 0;
@@ -2330,6 +2333,12 @@ namespace WIFIBT_Utils {
 
     void enter(uint8_t m) {
         if (active) return;
+        #ifdef HAS_WEBAPP
+            if (m == WIFI && WEBAPP_Utils::active()) {      // 22.11: skaner skacze po kanalach - AP strony by padl
+                displayShow(" ANALIZATOR WiFi", "dziala strona WWW -", "wylacz ja: 3x kulka", 2500);
+                return;
+            }
+        #endif
         mode = m;
         aps  = (Ap*)pcalloc(sizeof(Ap) * AP_MAX);
         bles = (Ble*)pcalloc(sizeof(Ble) * BLE_MAX);

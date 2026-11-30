@@ -11,6 +11,7 @@
 namespace SPECTRUM_Utils {
 
     bool isActive();
+    bool textEntry();                   // 29.11: wpisywanie MHz / zakresu
     void enter();                   // menu 9.WIDMO: radio przejete (FSK), LoRa APRS wstrzymany
     void enterIsm();                // 15.11: Dodatki -> Dekoder ISM (WIDMO od razu na ekranie DEKODER ISM)
     void exit();                    // radio z powrotem w LoRa APRS

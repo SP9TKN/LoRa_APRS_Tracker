@@ -22,6 +22,7 @@ namespace WIFIBT_Utils {
     void   enter(uint8_t mode);     // z Dodatkow (menu 66 = WiFi, 67 = BT)
     void   exit();                  // wylacza WiFi / skanowanie BT, wraca do Dodatkow
     bool   isActive();
+    bool   textEntry();             // 29.11: haslo do testu polaczenia
     void   loop();                  // skanowanie, dzwiek, rysowanie (tracker pracuje dalej)
     void   processKey(char key);
     void   joystick(char key);      // kulka / przeciagniecie palcem (180..183)

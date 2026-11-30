@@ -16,6 +16,7 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include <ArduinoJson.h>
 #include <SPIFFS.h>
 #include "configuration.h"
@@ -30,12 +31,7 @@ bool Configuration::writeFile() {
     Serial.println("Saving config..");
 
     JsonDocument data;
-    File configFile = SPIFFS.open("/tracker_conf.json", "w");
-
-    if (!configFile) {
-        Serial.println("Error: Could not open config file for writing");
-        return false;
-    }
+    MemOut configFile;                              // 23.11: JSON do PSRAM, zapis z kontrola przez plik tymczasowy
     try {
 
         data["wifiAP"]["active"]                    = wifiAP.active;
@@ -124,16 +120,21 @@ bool Configuration::writeFile() {
         data["other"]["email"]                      = email;
 
         serializeJson(data, configFile);
-        configFile.close();
+        if (!configFile.saveAtomic(SPIFFS, "/tracker_conf.json")) {
+            Serial.println("Error: config write failed (stara konfiguracja zostaje)");
+            return false;
+        }
         return true;
     } catch (...) {
         Serial.println("Error: Exception occurred while saving config");
-        configFile.close();
         return false;
     }
 }
 
 bool Configuration::readFile() {
+    if (!SPIFFS.exists("/tracker_conf.json") && SPIFFS.exists("/tracker_conf.json~")) {   // 23.11: zanik pradu przy podmianie
+        SPIFFS.rename("/tracker_conf.json~", "/tracker_conf.json");
+    }
     Serial.println("Reading config..");
     File configFile = SPIFFS.open("/tracker_conf.json", "r");
 

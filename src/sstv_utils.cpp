@@ -14,6 +14,7 @@
  */
 
 #include "sstv_utils.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
 
 #ifdef HAS_SSTV
 
@@ -27,13 +28,23 @@
 #include <Fonts/FreeMonoBold24pt7b.h>
 #include "sstv/decode_sstv.h"
 #include "radio70_utils.h"
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"                // 21.11: dekoder APRS w tle (ramki po obrazach SSTV)
+#endif
+#ifdef HAS_SAT
+    #include "sat_utils.h"
+#endif
 #include "tft_canvas_utils.h"
 #include "configuration.h"
 #include "info_screen.h"
 #include "utils.h"
 #include <SD.h>
 #include <SPIFFS.h>
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include <vector>
+#include <deque>
+#include <mutex>
+#include <memory>
 #include <algorithm>
 #include <ESPAsyncWebServer.h>
 #include "img_converters.h"                         // esp32-camera (SDK): koder JPG (zapis odebranych)
@@ -84,6 +95,7 @@ namespace SSTV_Utils {
     bool            startReq = false;
     enum Scr : uint8_t { SCR_MAIN, SCR_FREQ, SCR_INFO, SCR_GAL, SCR_MEM };     // 20.11: SCR_MEM = pamieci Radio70
     Scr             screen   = SCR_MAIN;
+    bool textEntry() { return screen == SCR_FREQ; }                                // 29.11: Kulka "tylko pisanie"
     bool            fullView = false;
     String          freqBuf;
     String          msg;
@@ -155,6 +167,8 @@ namespace SSTV_Utils {
         return String(b);
     }
 
+    uint32_t bgSeen = 0;                            // 21.11: ramki APRS z dekodera w tle (napis na pasku)
+
     void note(const String& s) {
         msg   = s;
         msgMs = millis();
@@ -206,7 +220,17 @@ namespace SSTV_Utils {
         if (sqDbm < -130 || sqDbm > -40) sqDbm = -96;
     }
 
+    // 21.11 SATELITY -> S: odbior z satelity. Czestotliwosc / szerokosc / zrodlo / SQL tylko w RAM (kopia przywracana
+    // po wyjsciu, bez zapisu do NVS); co 0,5 s strojenie z poprawka Dopplera, w pasku satelita, elewacja, Doppler.
+    bool     satMode = false;
+    uint32_t satHz = 0, satTuned = 0, satTickMs = 0, satNoteMs = 0;
+    uint8_t  satW = 2;
+    uint32_t bkF = 0;
+    uint8_t  bkW = 1, bkSrc = 0;
+    int16_t  bkSq = -96;
+
     void saveSettings() {
+        if (satMode) return;                        // nastawy SSTV uzytkownika bez zmian
         Preferences p;
         if (!p.begin("sstv", false)) return;
         p.putUInt("f", freqHz);
@@ -300,6 +324,12 @@ namespace SSTV_Utils {
             txt(G.x0 + 14, G.y0 + G.h / 2 - 4, src ? "mikrofon: T-Deck przy glosniku" : "odbiornik FM " + mhz(freqHz), C_DIM, 0);
             txt(G.x0 + 14, G.y0 + G.h / 2 + 8, "SPACJA = nadaj " + String(imgSel == 0 ? "plansze" : (imgSel == 1 ? "moj obraz"
                 : "odebrany z nakladka")), C_DIM, 0);
+            #ifdef HAS_SAT
+                if (satMode) {                      // 21.11: odbior z satelity (elewacja / Doppler na zywo w pasku nizej)
+                    txt(G.x0 + 14, G.y0 + G.h / 2 + 24, "ODBIOR Z SATELITY - Doppler sam", 0x07FF, 0);
+                    txt(G.x0 + 14, G.y0 + G.h / 2 + 36, "stroi odbiornik (el. i Hz nizej)", 0x07FF, 0);
+                }
+            #endif
         }
     }
 
@@ -377,7 +407,7 @@ namespace SSTV_Utils {
         if (fullView) return;
         g().fillRect(0, HELP_Y, 320, 240 - HELP_Y, C_HELP);
         txt(2, HELP_Y + 2, msgOr("SPACJA nadaj T tryb N obraz M moje G galeria Z zrodlo").substring(0, 53), 0xFFFF, 0);
-        txt(2, HELP_Y + 13, "W/S kanal F MHz O/P moc H/J gl. K/L SQL X V C I Q", 0xFFFF, 0);
+        txt(2, HELP_Y + 13, "W/S kanal F MHz O/P moc H/J gl. A/D SQL X V C I Q", 0xFFFF, 0);
     }
 
     void drawMain() {
@@ -1259,6 +1289,41 @@ namespace SSTV_Utils {
         return ((File*)arg)->write((const uint8_t*)data, len);
     }
 
+    struct JpgBuf {                                 // 23.11: JPG najpierw do PSRAM, potem zapis z kontrola (fs_check.h)
+        uint8_t* b = nullptr;
+        size_t   len = 0, cap = 0;
+        bool     over = false;
+        ~JpgBuf() { heap_caps_free(b); }
+    };
+
+    size_t jpgOutBuf(void* arg, size_t index, const void* data, size_t len) {
+        (void)index;
+        JpgBuf& o = *(JpgBuf*)arg;
+        if (o.len + len > o.cap) {
+            size_t nc = o.cap ? o.cap * 2 : 65536;
+            while (nc < o.len + len) nc *= 2;
+            uint8_t* nb = nc <= 1048576 ? (uint8_t*)heap_caps_realloc(o.b, nc, MALLOC_CAP_SPIRAM) : nullptr;
+            if (!nb) {
+                o.over = true;
+                return 0;
+            }
+            o.b = nb;
+            o.cap = nc;
+        }
+        memcpy(o.b + o.len, data, len);
+        o.len += len;
+        return len;
+    }
+
+    bool encodeJpg(const uint16_t* img, int w, int h, JpgBuf& out) {
+        uint16_t* tmp = (uint16_t*)heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!tmp) return false;
+        for (int i = 0; i < w * h; i++) tmp[i] = jpgSwap ? (uint16_t)((img[i] >> 8) | (img[i] << 8)) : img[i];
+        const bool ok = fmt2jpg_cb((uint8_t*)tmp, (size_t)w * h * 2, (uint16_t)w, (uint16_t)h, PIXFORMAT_RGB565, 85, jpgOutBuf, &out);
+        free(tmp);
+        return ok && !out.over && out.len > 0;
+    }
+
     bool writeJpg(File& f, const uint16_t* img, int w, int h) {
         uint16_t* tmp = (uint16_t*)heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!tmp) return false;
@@ -1274,6 +1339,25 @@ namespace SSTV_Utils {
         return (unsigned)m < sizeof(N) / sizeof(N[0]) ? N[m] : "X";
     }
 
+    void fsRxPrune() {                              // 23.11: pamiec T-Decka - FS_RX_MAX najnowszych odebranych (numer w nazwie)
+        std::vector<std::pair<uint32_t, String>> v;
+        File root = SPIFFS.open("/");
+        if (!root) return;
+        File e = root.openNextFile();
+        while (e) {
+            const String p = e.path();
+            if (p.startsWith("/sstvrx_")) v.push_back({(uint32_t)strtoul(p.c_str() + 8, nullptr, 10), p});
+            e.close();
+            e = root.openNextFile();
+        }
+        root.close();
+        if ((int)v.size() <= FS_RX_MAX) return;
+        std::sort(v.begin(), v.end(), [](const std::pair<uint32_t, String>& a, const std::pair<uint32_t, String>& b) {
+            return a.first > b.first;
+        });
+        for (size_t i = FS_RX_MAX; i < v.size(); i++) SPIFFS.remove(v[i].second);
+    }
+
     void saveRx() {                                 // odebrany obraz: JPG na karcie (/sstv/odebrane) albo w pamieci T-Decka
         if (!rxImg || !rxSel) return;
         const int lh = logicalH(rxMode);
@@ -1283,55 +1367,69 @@ namespace SSTV_Utils {
         for (int r = 0; r < lh; r++) memcpy(img + r * IMG_W, rxImg + (size_t)(r * step) * IMG_W, IMG_W * 2);
         fitInto(img, IMG_W, lh, rxSel, false);      // ostatni odebrany = do odpowiedzi z nakladka
         rxSelOk = true;
-        char name[48];
-        if (timeStatus() != timeNotSet) {
-            const time_t t = Utils::toLocal(now());
-            snprintf(name, sizeof(name), "%02d%02d%02d_%02d%02d%02d_%s.jpg", year(t) % 100, month(t), day(t), hour(t),
-                     minute(t), second(t), modeShort(rxMode));
-        } else {
-            snprintf(name, sizeof(name), "rx%06lu_%s.jpg", (unsigned long)(millis() / 1000), modeShort(rxMode));
-        }
-        bool ok = false;
-        String where;
-        if (fsBusTake()) {
-            if (sdBegin()) {
-                File f = SD.open(String(RX_DIR) + "/" + name, FILE_WRITE);
-                if (f) {
-                    ok = writeJpg(f, img, IMG_W, lh);
-                    f.close();
-                    where = "karta";
-                }
-            }
-            fsBusGive();
-        }
-        if (!ok && SPIFFS.totalBytes() - SPIFFS.usedBytes() > 90000) {   // bez karty: pamiec T-Decka (bez szyny SPI)
-            rxSeq++;
-            char fn[32];
-            snprintf(fn, sizeof(fn), "/sstvrx_%05lu.jpg", (unsigned long)rxSeq);
-            snprintf(name, sizeof(name), "%s", fn + 1);
-            File f = SPIFFS.open(fn, FILE_WRITE);
-            if (f) {
-                ok = writeJpg(f, img, IMG_W, lh);
-                f.close();
-                where = "pamiec";
-            }
-            if (rxSeq > (uint32_t)FS_RX_MAX) {
-                snprintf(fn, sizeof(fn), "/sstvrx_%05lu.jpg", (unsigned long)(rxSeq - FS_RX_MAX));
-                SPIFFS.remove(fn);
-            }
+        // 23.11 (uzytkownik: "SSTV odebrane - numeruj zdjecia data i godzina, a jesli jej nie ma to numerkami. Zawsze
+        // inne"): numer (NVS "sstv"/"rxs") rosnie przy KAZDYM zapisie - karta i pamiec, tez po restarcie (wczesniej bez
+        // czasu nazwa z sekund od startu = mogla sie powtorzyc i nadpisac obraz). Z czasem: data i godzina, bez: numer.
+        rxSeq++;
+        {
             Preferences p;
             if (p.begin("sstv", false)) {
                 p.putUInt("rxs", rxSeq);
                 p.end();
             }
         }
+        const bool hasTime = timeStatus() != timeNotSet;
+        const time_t lt = hasTime ? Utils::toLocal(now()) : 0;
+        char base[40];
+        if (hasTime) snprintf(base, sizeof(base), "%02d%02d%02d_%02d%02d%02d_%s", year(lt) % 100, month(lt), day(lt), hour(lt),
+                              minute(lt), second(lt), modeShort(rxMode));
+        else snprintf(base, sizeof(base), "nr%05lu_%s", (unsigned long)rxSeq, modeShort(rxMode));
+        String name = String(base) + ".jpg";        // nazwa pliku (karta) / do zapisu na komputerze (strona WWW)
+        String webName;                             // dla /sstv-file?k=rx
+        bool ok = false;
+        String where;
+        JpgBuf jb;
+        const bool enc = encodeJpg(img, IMG_W, lh, jb);
+        int tries = 0;
+        if (enc && fsBusTake()) {
+            if (sdBegin()) {
+                String path = String(RX_DIR) + "/" + name;
+                for (int k = 2; k < 100 && SD.exists(path); k++) {      // zawsze inna nazwa (np. zegar cofniety)
+                    name = String(base) + "_" + String(k) + ".jpg";
+                    path = String(RX_DIR) + "/" + name;
+                }
+                ok = fsWriteChecked(SD, path, jb.b, jb.len, 3, &tries);
+                if (ok) {
+                    where = "karta";
+                    webName = name;
+                }
+            }
+            fsBusGive();
+        }
+        if (!ok && SPIFFS.totalBytes() - SPIFFS.usedBytes() > 90000) {   // bez karty: pamiec T-Decka (bez szyny SPI)
+            // pamiec: numer na poczatku (kolejnosc, sprzatanie 6 najnowszych), potem data i godzina - nazwa max 31 znakow
+            char fn[40];
+            if (hasTime) snprintf(fn, sizeof(fn), "/sstvrx_%05lu_%02d%02d%02d_%02d%02d.jpg", (unsigned long)rxSeq, year(lt) % 100,
+                                  month(lt), day(lt), hour(lt), minute(lt));
+            else snprintf(fn, sizeof(fn), "/sstvrx_%05lu.jpg", (unsigned long)rxSeq);
+            ok = enc && strlen(fn) <= 31 && fsWriteChecked(SPIFFS, fn, jb.b, jb.len, 3, &tries);
+            if (ok) {
+                where = "pamiec";
+                webName = fn + 8;                   // po "/sstvrx_" (jak lista /sstv-list)
+            }
+            fsRxPrune();
+        }
         free(img);
+        #ifdef HAS_WEBAPP
+            if (ok) WEBAPP_Utils::sstvNew(webName, name);
+        #endif
         note(ok ? "zapisano obraz (" + where + ")" : String("obraz bez zapisu (brak miejsca)"));
         if (screen == SCR_MAIN && !txOn && !fullView) {
             drawHelp();
             sendRows(HELP_Y, 240);
         }
-        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "SSTV", "zapis %s: %s", name, ok ? where.c_str() : "NIE");
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "SSTV", "zapis %s: %s %s (%u B, prob %d)", name.c_str(),
+                   ok ? where.c_str() : "NIE", webName.c_str(), (unsigned)jb.len, tries);
     }
 
     // ------------------------------------------------------------------ galeria: moje obrazy (M) / odebrane (G)
@@ -1421,7 +1519,7 @@ namespace SSTV_Utils {
         }
         txt(x, HELP_Y - 24, sdOk ? "karta: jest" : "karta: brak", C_DIM, 0);
         g().fillRect(0, HELP_Y, 320, 240 - HELP_Y, C_HELP);
-        txt(2, HELP_Y + 2, galKind ? "W/S wybor  ENTER = odpowiedz z nakladka" : "W/S wybor  ENTER = nadawaj ten obraz", 0xFFFF, 0);
+        txt(2, HELP_Y + 2, galKind ? "A/D wybor  ENTER = odpowiedz z nakladka" : "A/D wybor  ENTER = nadawaj ten obraz", 0xFFFF, 0);
         txt(2, HELP_Y + 13, msgOr("K kasuj (2x)  Q powrot"), 0xFFFF, 0);
     }
 
@@ -1450,13 +1548,15 @@ namespace SSTV_Utils {
 
     void keyGal(char k) {
         switch (k) {
-            case 'w': case 'W': case (char)181:
+            // 23.11 (uzytkownik: "wybor zdjec w moje obrazy niech chodzi na A/D nie na W/S"): A/D (obie galerie - ten sam
+            // ekran); kulka gora/dol tez, kulka w lewo = powrot, w prawo = wybierz (bez zmian)
+            case 'a': case 'A': case (char)181:
                 if (!gal.empty()) {
                     galSel = (galSel + (int)gal.size() - 1) % (int)gal.size();
                     galLoad();
                 }
                 break;
-            case 's': case 'S': case (char)182:
+            case 'd': case 'D': case (char)182:
                 if (!gal.empty()) {
                     galSel = (galSel + 1) % (int)gal.size();
                     galLoad();
@@ -1723,11 +1823,13 @@ namespace SSTV_Utils {
             case 'o': case 'O': if (pwrDbm > -9) pwrDbm--; RADIO70_Utils::extSetPwr(pwrDbm); break;
             case 'p': case 'P': if (pwrDbm < 22) pwrDbm++; RADIO70_Utils::extSetPwr(pwrDbm); break;
             case 'h': case 'H': if (vol > 0) vol--; RADIO70_Utils::extSetVol(vol); break;
+            case 'd': case 'D':                     // 21.11 (uzytkownik): SQL A wyzej / D nizej jak w APRS 2m (K/L tez)
             case 'k': case 'K':                     // 18.11: SQL nizej (-130 = otwarta) / wyzej
                 if (sqDbm > -130) sqDbm--;
                 RADIO70_Utils::extSetSql(sqDbm);
                 topMs = 0;                          // 20.11: kreska SQL na pasku przy najblizszym odswiezeniu (bez rysowania
                 break;                              // w trakcie wysylki)
+            case 'a': case 'A':
             case 'l': case 'L':
                 if (sqDbm < -40) sqDbm++;
                 RADIO70_Utils::extSetSql(sqDbm);
@@ -1759,6 +1861,14 @@ namespace SSTV_Utils {
 
     // ------------------------------------------------------------------ wejscie / wyjscie / petla
 
+    void enterSat(uint32_t hz, uint8_t w) {
+        if (active) return;
+        satMode = true;
+        satHz = hz;
+        satW = (w == 1 || w == 2) ? w : 2;
+        enter();
+    }
+
     void enter() {
         if (active) return;
         enterMs     = millis();
@@ -1776,6 +1886,18 @@ namespace SSTV_Utils {
         if (!loaded) {
             loadSettings();
             loaded = true;
+        }
+        if (satMode) {                              // odbior z satelity: kopia nastaw, potem czestotliwosc satelity
+            bkF = freqHz;
+            bkW = wIdx;
+            bkSrc = src;
+            bkSq = sqDbm;
+            freqHz = satHz;
+            wIdx = satW;
+            src = 0;
+            sqDbm = -130;                           // sygnal slaby i zmienny: blokada otwarta
+            satTuned = satHz;
+            satTickMs = satNoteMs = 0;
         }
         if (!rxImg) rxImg = (uint16_t*)heap_caps_malloc((size_t)IMG_W * RX_MAXH * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!txImg) txImg = (uint16_t*)heap_caps_malloc((size_t)IMG_W * TX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1814,6 +1936,14 @@ namespace SSTV_Utils {
         TFTCANVAS_Utils::invalidate();              // szyna wolna: radio jeszcze w LoRa
         drawMain();
         TFTCANVAS_Utils::push();
+        #ifdef HAS_APRS2                            // 21.11: dekoder APRS w tle na tej samej fonii (do modulu APRS 2m)
+            #ifdef HAS_SAT
+                APRS2_Utils::bgBegin(satMode ? APRS2_Utils::SRC_SAT : APRS2_Utils::SRC_SSTV, satMode ? SAT_Utils::trackName() : "SSTV");
+            #else
+                APRS2_Utils::bgBegin(APRS2_Utils::SRC_SSTV, "SSTV");
+            #endif
+            bgSeen = 0;
+        #endif
         if (!sourceStart()) {
             note(src ? "blad mikrofonu" : "blad odbiornika");
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "SSTV", "zrodlo nie ruszylo");
@@ -1832,6 +1962,13 @@ namespace SSTV_Utils {
             startReq = false;
             active   = false;
             menuDisplay = 0;
+            if (satMode) {                          // 20.11: Q przed startem - tryb satelity nie zostaje na nastepne wejscie
+                satMode = false;
+                #ifdef HAS_SAT
+                    SAT_Utils::trackEnd();
+                    SAT_Utils::resumeDetail();
+                #endif
+            }
             return;
         }
         if (txOn) {
@@ -1841,12 +1978,30 @@ namespace SSTV_Utils {
             txOn = false;
         }
         RADIO70_Utils::extEnd();
+        #ifdef HAS_APRS2
+            APRS2_Utils::bgEnd();
+        #endif
         txFromMic = false;
         saveSettings();
+        const bool wasSat = satMode;
+        (void)wasSat;
+        if (satMode) {                              // przywrocenie nastaw uzytkownika (w RAM)
+            freqHz = bkF;
+            wIdx = bkW;
+            src = bkSrc;
+            sqDbm = bkSq;
+            satMode = false;
+            #ifdef HAS_SAT
+                SAT_Utils::trackEnd();
+            #endif
+        }
         active      = false;
         menuDisplay = 0;
         TFTCANVAS_Utils::invalidate();
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "SSTV", "SSTV wylaczone");
+        #ifdef HAS_SAT
+            if (wasSat) SAT_Utils::resumeDetail();  // 20.11: powrot do szczegolow satelity (nie na ekran glowny)
+        #endif
     }
 
     void loop() {
@@ -1861,6 +2016,27 @@ namespace SSTV_Utils {
             processKey(k);
             if (!active) return;
         }
+        #ifdef HAS_SAT
+            if (satMode && !txOn && millis() - satTickMs > 500) {     // Doppler: strojenie co 0,5 s (zmiana >= 250 Hz)
+                satTickMs = millis();
+                uint32_t hz;
+                if (SAT_Utils::trackHz(hz)) {
+                    if (labs((long)hz - (long)satTuned) >= 500) {   // 21.11: miekko (bez przycinania), od 500 Hz
+                        RADIO70_Utils::extTuneDoppler(hz);
+                        satTuned = hz;
+                    }
+                    if (freqHz / 100 != hz / 100) {      // 21.11 (uzytkownik): czestotliwosc na ekranie zmienia sie na zywo
+                        freqHz = hz;
+                        sideDirty = true;
+                    }
+                    if (millis() - satNoteMs > 2500) {
+                        satNoteMs = millis();
+                        note(SAT_Utils::trackText());
+                        helpDirty = true;           // pasek dolny z elewacja / Dopplerem
+                    }
+                }
+            }
+        #endif
         if (txOn) {                                 // nadawanie: odliczanie i pasek (kawalki ekranu w stalych tonach)
             if (!RADIO70_Utils::extTxBusy()) {
                 txFinished();
@@ -1918,9 +2094,19 @@ namespace SSTV_Utils {
             const int n = RADIO70_Utils::extRead(buf, 1024);
             if (n <= 0) break;
             feed(buf, n);
+            #ifdef HAS_APRS2
+                APRS2_Utils::bgFeed(buf, n);
+            #endif
             total += n;
         }
         if (total) lastSampleMs = millis();
+        #ifdef HAS_APRS2
+            if (APRS2_Utils::bgFrames() != bgSeen) {    // 21.11: ramka APRS w tle - na pasku (lista: modul APRS 2m, A)
+                bgSeen = APRS2_Utils::bgFrames();
+                note("APRS: " + APRS2_Utils::bgLast());
+                helpDirty = true;
+            }
+        #endif
         if (src == 0 && rxSt == RS_IMAGE) {         // zanik nosnej w trakcie obrazu: koniec od razu (bez wierszy z szumu
             const float r = RADIO70_Utils::extRssi();   // i bez czekania 3 s na limit dekodera)
             if (r > sigMax) sigMax = r;
@@ -1933,6 +2119,9 @@ namespace SSTV_Utils {
                         const int n = RADIO70_Utils::extRead(buf, 1024);
                         if (n <= 0) break;
                         feed(buf, n);
+                        #ifdef HAS_APRS2
+                            APRS2_Utils::bgFeed(buf, n);
+                        #endif
                     }
                     if (rxSt != RS_IMAGE) {
                         lossMs = 0;
@@ -2030,7 +2219,7 @@ button,input{font-size:16px}.b{padding:10px 14px;margin:4px 0;background:#0a6;co
 .r{padding:6px 0;border-bottom:1px solid #333}a{color:#6cf}</style></head><body>
 <h2>SSTV - obrazy do nadania</h2>
 <p>Wybierz zdjecie: przegladarka przytnie je do 320x256 (proporcje 5:4) i wysle do T-Decka jako JPG.
-Na T-Decku: SSTV, klawisz M = moje obrazy, ENTER = wybierz, SPACJA = nadaj.</p>
+Na T-Decku: SSTV, klawisz M = moje obrazy, A/D = wybor, ENTER = wybierz, SPACJA = nadaj.</p>
 <input type="file" id="f" accept="image/*"><br><br><canvas id="c" width="320" height="256"></canvas><br>
 <input id="n" placeholder="nazwa (litery, cyfry)" maxlength="18"> <button class="b" id="u">Wyslij do T-Decka</button>
 <div id="s"></div><h3>Na T-Decku</h3><div id="l">...</div><p><a href="/">&larr; konfiguracja</a></p>
@@ -2050,7 +2239,7 @@ if(!j.files.length)h='<div class="r">brak</div>';h+='<p>zapis: '+j.where+', woln
 function del(n){if(confirm('Usunac '+n+'?'))fetch('/sstv-del?name='+encodeURIComponent(n),{method:'POST'}).then(function(){lista()})}
 lista();
 </script></body></html>)rawliteral";
-    File        upF;
+    File        upF;                            // (stary tryb: nieuzywane, zostawione dla zgodnosci nazw)
     String      upMsg, upName;
     bool        upSd = false;
 
@@ -2063,22 +2252,73 @@ lista();
         return o.length() ? o : String("obraz");
     }
 
-    void webRoutes(AsyncWebServer& server) {
-        server.on("/sstv", HTTP_GET, [](AsyncWebServerRequest* r) { r->send(200, "text/html", SSTV_HTML); });
-        server.on("/sstv-list", HTTP_GET, [](AsyncWebServerRequest* r) {
-            String j = "{\"files\":[";
+    // 22.11: pliki dla strony WWW przez ZLECENIA. Karta SD jest na szynie SPI ekranu i radia - z zadania serwera
+    // (async_tcp) dostep do niej zawieszal serwer (test 22.11: /sstv-list = koniec odpowiedzi do restartu). Teraz serwer
+    // tylko dopisuje zlecenie i czeka (RESPONSE_TRY_AGAIN, co ~0,5 s), a plikami zajmuje sie petla glowna jak galeria:
+    // przy odbiorze radia szyna z RADIO70_Utils::extBusTake (luka w fonii), na ekranie Radio70 karta niedostepna.
+    struct WebJob {
+        uint8_t       type = 0;                 // 1 lista, 2 odczyt, 3 zapis, 4 usuniecie
+        bool          rx   = false;
+        String        name;
+        uint8_t*      data = nullptr;           // PSRAM: wynik albo dane do zapisu
+        size_t        len  = 0;
+        volatile bool done = false;
+        ~WebJob() { free(data); }
+        void setText(const String& t) {
+            free(data);
+            data = (uint8_t*)heap_caps_malloc(t.length() + 1, MALLOC_CAP_SPIRAM);
+            len  = data ? t.length() : 0;
+            if (data) memcpy(data, t.c_str(), len);
+        }
+    };
+    std::mutex                              webJobLock;
+    std::deque<std::shared_ptr<WebJob>>     webJobs;
+
+    bool webJobAdd(const std::shared_ptr<WebJob>& j) {
+        std::lock_guard<std::mutex> g(webJobLock);
+        if (webJobs.size() >= 16) return false;
+        webJobs.push_back(j);
+        return true;
+    }
+
+    AsyncWebServerResponse* webJobResponse(AsyncWebServerRequest* r, const char* ct, std::shared_ptr<WebJob> j) {
+        return r->beginChunkedResponse(ct, [j](uint8_t* out, size_t maxLen, size_t index) -> size_t {
+            if (!j->done) return RESPONSE_TRY_AGAIN;            // petla glowna jeszcze nie zrobila
+            if (index >= j->len) return 0;
+            const size_t c = (j->len - index) < maxLen ? (j->len - index) : maxLen;
+            memcpy(out, j->data + index, c);
+            return c;
+        });
+    }
+
+    bool webName(const String& n) { return n.length() && n.indexOf('/') < 0 && n.indexOf("..") < 0 && imgFile(n, false); }
+
+    bool sdMaybe() { return sdOk || !sdTried || millis() - sdTriedMs >= 10000; }    // sdBegin() siegnie do szyny
+
+    void runWebJob(WebJob& j) {                 // petla glowna
+        bool ext = false, bus = false, sd = false;
+        if (sdMaybe()) {
+            if (RADIO70_Utils::isActive() && !RADIO70_Utils::extActive()) bus = false;     // ekran Radio70: szyna jego
+            else if (RADIO70_Utils::extActive()) bus = ext = fsBusTake();                  // odbior SSTV / APRS 2m
+            else bus = true;
+            sd = bus && sdBegin();
+        }
+        const String fsPre = j.rx ? "/sstvrx_" : "/sstvtx_";
+        const String sdDir = j.rx ? RX_DIR : TX_DIR;
+        if (j.type == 1) {
+            String s = "{\"files\":[";
             bool first = true;
-            auto add = [&](const String& n, uint32_t s, const char* w) {
-                if (!first) j += ",";
+            auto add = [&](const String& n, uint32_t sz, const char* w) {
+                if (!first) s += ",";
                 first = false;
-                j += "{\"n\":\"" + n + "\",\"s\":" + String(s) + ",\"w\":\"" + w + "\"}";
+                s += "{\"n\":\"" + n + "\",\"s\":" + String(sz) + ",\"w\":\"" + w + "\"}";
             };
-            if (sdBegin()) {
-                File d = SD.open(TX_DIR);
+            if (sd) {
+                File d = SD.open(sdDir);
                 if (d && d.isDirectory()) {
                     File e = d.openNextFile();
                     while (e) {
-                        if (!e.isDirectory() && imgFile(e.name(), false)) add(e.name(), (uint32_t)e.size(), "karta");
+                        if (!e.isDirectory() && imgFile(e.name(), j.rx)) add(e.name(), (uint32_t)e.size(), "karta");
                         e.close();
                         e = d.openNextFile();
                     }
@@ -2090,43 +2330,125 @@ lista();
                 File e = root.openNextFile();
                 while (e) {
                     const String p = e.path();
-                    if (p.startsWith("/sstvtx_")) add(p.substring(8), (uint32_t)e.size(), "pamiec");
+                    if (p.startsWith(fsPre)) add(p.substring(8), (uint32_t)e.size(), "pamiec");
                     e.close();
                     e = root.openNextFile();
                 }
                 root.close();
             }
-            const uint32_t freeKb = sdOk ? (uint32_t)((SD.totalBytes() - SD.usedBytes()) >> 10)
-                                         : (uint32_t)((SPIFFS.totalBytes() - SPIFFS.usedBytes()) >> 10);
-            j += "],\"free\":" + String(freeKb) + ",\"where\":\"" + String(sdOk ? "karta /sstv" : "pamiec T-Decka") + "\"}";
-            r->send(200, "application/json", j);
+            const uint32_t freeKb = sd ? (uint32_t)((SD.totalBytes() - SD.usedBytes()) >> 10)
+                                       : (uint32_t)((SPIFFS.totalBytes() - SPIFFS.usedBytes()) >> 10);
+            s += "],\"free\":" + String(freeKb) + ",\"where\":\"" + String(sd ? (j.rx ? "karta /sstv/odebrane" : "karta /sstv") : "pamiec T-Decka") +
+                 "\",\"karta\":\"" + String(sd ? "jest" : (bus || !sdMaybe() ? "brak" : "zajeta")) + "\"}";
+            j.setText(s);
+        } else if (j.type == 2) {
+            File f;
+            if (SPIFFS.exists(fsPre + j.name)) f = SPIFFS.open(fsPre + j.name, "r");
+            else if (sd) f = SD.open(sdDir + "/" + j.name, "r");
+            if (f) {
+                const size_t n = f.size();
+                j.data = (n && n < 600000) ? (uint8_t*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : nullptr;
+                j.len  = (j.data && f.read(j.data, n) == n) ? n : 0;
+                f.close();
+            }
+        } else if (j.type == 3) {
+            bool ok = false;
+            String where;
+            if (sd) {                               // 23.11: zapis z kontrola rozmiaru (fs_check.h)
+                ok = fsWriteChecked(SD, sdDir + "/" + j.name + ".jpg", j.data, j.len);
+                where = "karta /sstv";
+            }
+            if (!ok && SPIFFS.totalBytes() - SPIFFS.usedBytes() > j.len + 20000) {
+                ok = fsWriteChecked(SPIFFS, fsPre + j.name + ".jpg", j.data, j.len);
+                where = "pamiec T-Decka";
+            }
+            const String msg = ok ? "zapisano " + j.name + ".jpg (" + where + ")"
+                                  : String(sd || bus ? "brak miejsca w pamieci T-Decka (wloz karte microSD)"
+                                                     : "karta niedostepna (Radio70 / nadawanie), brak miejsca w pamieci T-Decka");
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "SSTV", "WWW: %s", msg.c_str());
+            j.setText(msg);
+        } else if (j.type == 4) {
+            bool ok = false;
+            if (SPIFFS.exists(fsPre + j.name)) ok = SPIFFS.remove(fsPre + j.name);
+            else if (sd && SD.exists(sdDir + "/" + j.name)) ok = SD.remove(sdDir + "/" + j.name);
+            j.setText(ok ? "usunieto " + j.name : String(sd || !sdMaybe() ? "nie usunieto" : "nie usunieto (karta niedostepna - Radio70)"));
+        }
+        if (ext) fsBusGive();                   // ekran od nowa + szyna z powrotem do radia
+        else if (sd) TFTCANVAS_Utils::invalidate();     // pierwszy zapis do ekranu po karcie ginie
+        j.done = true;
+    }
+
+    void webRoutes(AsyncWebServer& server) {
+        server.on("/sstv", HTTP_GET, [](AsyncWebServerRequest* r) { r->send(200, "text/html", SSTV_HTML); });
+        server.on("/sstv-list", HTTP_GET, [](AsyncWebServerRequest* r) {   // k=rx: odebrane (22.11)
+            auto j = std::make_shared<WebJob>();
+            j->type = 1;
+            j->rx   = r->hasParam("k") && r->getParam("k")->value() == "rx";
+            if (!webJobAdd(j)) { r->send(503, "text/plain", "T-Deck zajety"); return; }
+            r->send(webJobResponse(r, "application/json", j));
         });
-        server.on("/sstv-upload", HTTP_POST, [](AsyncWebServerRequest* r) { r->send(200, "text/plain", upMsg); }, nullptr,
+        server.on("/sstv-file", HTTP_GET, [](AsyncWebServerRequest* r) {   // 22.11: obraz (podglad, dl=1 pobranie)
+            auto j = std::make_shared<WebJob>();
+            j->type = 2;
+            j->rx   = r->hasParam("k") && r->getParam("k")->value() == "rx";
+            j->name = r->hasParam("n") ? r->getParam("n")->value() : String("");
+            if (!webName(j->name)) { r->send(400, "text/plain", "zla nazwa"); return; }
+            if (!webJobAdd(j)) { r->send(503, "text/plain", "T-Deck zajety"); return; }
+            String lo = j->name;
+            lo.toLowerCase();
+            AsyncWebServerResponse* resp = webJobResponse(r, lo.endsWith(".bmp") ? "image/bmp" : "image/jpeg", j);
+            if (r->hasParam("dl")) resp->addHeader("Content-Disposition", "attachment; filename=\"" + j->name + "\"");
+            resp->addHeader("Cache-Control", "no-cache");
+            r->send(resp);
+        });
+        server.on("/sstv-upload", HTTP_POST, [](AsyncWebServerRequest* r) {
+                uint32_t* h = (uint32_t*)r->_tempObject;            // [odebrane][calosc][dane] z PSRAM (zwalnia serwer)
+                if (!h || h[0] != h[1]) { r->send(200, "text/plain", "blad: niepelne dane (max 600 KB)"); return; }
+                auto j = std::make_shared<WebJob>();
+                j->type = 3;
+                j->name = cleanName(r->hasParam("name") ? r->getParam("name")->value() : String("obraz"));
+                j->data = (uint8_t*)heap_caps_malloc(h[1], MALLOC_CAP_SPIRAM);
+                if (!j->data) { r->send(200, "text/plain", "blad: brak pamieci"); return; }
+                memcpy(j->data, (uint8_t*)(h + 2), h[1]);
+                j->len = h[1];
+                if (!webJobAdd(j)) { r->send(200, "text/plain", "T-Deck zajety - sprobuj za chwile"); return; }
+                r->send(webJobResponse(r, "text/plain", j));
+            }, nullptr,
             [](AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total) {
-                if (index == 0) {
-                    upName = cleanName(r->hasParam("name") ? r->getParam("name")->value() : String("obraz"));
-                    if (upF) upF.close();
-                    upSd = sdBegin();
-                    if (upSd) upF = SD.open(String(TX_DIR) + "/" + upName + ".jpg", FILE_WRITE);
-                    else if (SPIFFS.totalBytes() - SPIFFS.usedBytes() > total + 20000) upF = SPIFFS.open("/sstvtx_" + upName + ".jpg", FILE_WRITE);
-                    upMsg = upF ? String("") : String("brak miejsca w pamieci T-Decka (wloz karte microSD)");
+                if (index == 0) {                               // dane do PSRAM - plik zapisze petla glowna
+                    free(r->_tempObject);
+                    r->_tempObject = (total && total <= 600000) ? heap_caps_malloc(total + 8, MALLOC_CAP_SPIRAM) : nullptr;
+                    if (r->_tempObject) {
+                        ((uint32_t*)r->_tempObject)[0] = 0;
+                        ((uint32_t*)r->_tempObject)[1] = total;
+                    }
                 }
-                if (upF) upF.write(data, len);
-                if (index + len >= total && upF) {
-                    upF.close();
-                    upMsg = "zapisano " + upName + ".jpg (" + String(upSd ? "karta /sstv" : "pamiec T-Decka") + ")";
-                    logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "SSTV", "WWW: %s", upMsg.c_str());
-                }
+                uint32_t* h = (uint32_t*)r->_tempObject;
+                if (!h || index + len > h[1]) return;
+                memcpy((uint8_t*)(h + 2) + index, data, len);
+                h[0] += len;
             });
         server.on("/sstv-del", HTTP_POST, [](AsyncWebServerRequest* r) {
-            const String n = r->hasParam("name") ? r->getParam("name")->value() : String("");
-            bool ok = false;
-            if (n.length() && n.indexOf('/') < 0 && n.indexOf("..") < 0) {
-                if (sdBegin() && SD.exists(String(TX_DIR) + "/" + n)) ok = SD.remove(String(TX_DIR) + "/" + n);
-                else ok = SPIFFS.remove("/sstvtx_" + n);
-            }
-            r->send(200, "text/plain", ok ? "usunieto" : "nie usunieto");
+            auto j = std::make_shared<WebJob>();
+            j->type = 4;
+            j->rx   = r->hasParam("k") && r->getParam("k")->value() == "rx";     // 22.11: odebrane
+            j->name = r->hasParam("name") ? r->getParam("name")->value() : String("");
+            if (!webName(j->name)) { r->send(200, "text/plain", "zla nazwa"); return; }
+            if (!webJobAdd(j)) { r->send(200, "text/plain", "T-Deck zajety"); return; }
+            r->send(webJobResponse(r, "text/plain", j));
         });
+    }
+
+    void webPoll() {                            // 22.11: petla glowna (strona WWW / tryb KONFIG): jedno zlecenie na przebieg
+        std::shared_ptr<WebJob> j;
+        {
+            std::lock_guard<std::mutex> g(webJobLock);
+            if (!webJobs.empty()) {
+                j = webJobs.front();
+                webJobs.pop_front();
+            }
+        }
+        if (j) runWebJob(*j);
     }
 
     void serialCommand(const String& l) {

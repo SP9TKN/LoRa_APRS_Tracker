@@ -27,6 +27,7 @@
 #include "station_utils.h"
 #include "board_pinout.h"
 #include "display.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
 #include "keyboard_utils.h"
 #include "TimeLib.h"
 #include "utils.h"              // 15.11: czas UTC / PL
@@ -38,6 +39,9 @@
 
     TFT_eSPI    tft     = TFT_eSPI();
     TFT_eSprite sprite  = TFT_eSprite(&tft);
+    volatile uint32_t g_framePushN = 0;     // 22.11: licznik wyslan obrazu na TFT (strona WWW porownuje tylko po zmianie)
+    inline void framePushed() { g_framePushN = g_framePushN + 1; }
+    uint32_t displayFramePushes() { return g_framePushN; }    // 22.11: strona WWW - czy obraz sie zmienil
 
     #ifdef HELTEC_WIRELESS_TRACKER
         #define bigSizeFont     2
@@ -172,6 +176,14 @@ extern logging::Logger logger;
         sprite.drawString(topHeader1_1, 258, 5);
         sprite.drawString(String(Utils::tzName()) + ":" + topHeader1_2, Utils::timePL() ? 252 : 246, 15);
 
+        #ifdef HAS_WEBAPP
+            if (WEBAPP_Utils::active()) {       // 22.11 (uzytkownik): ikona WiFi - biala = siec domowa, zolta = sam AP T-Decka
+                const uint32_t c = WEBAPP_Utils::lanIP().length() ? TFT_WHITE : TFT_YELLOW;
+                const int cx = 236, cy = 27;            // 23.11 (uzytkownik): o 1/3 mniejsza
+                for (int r = 5; r <= 11; r += 3) sprite.drawArc(cx, cy, r, r - 2, 135, 225, c, redColor, false);
+                sprite.fillCircle(cx, cy - 1, 1, c);
+            }
+        #endif
         sprite.fillRect(0, 38, 320, 2, redColorDark);
 
         sprite.fillRect(0, 40, 320, 2, greyColorLight);
@@ -350,7 +362,7 @@ void touchCalibScreen(int16_t x, int16_t y, const String& l1, const String& l2) 
             sprite.drawFastVLine(x, y - 14, 29, TFT_WHITE);
             sprite.drawCircle(x, y, 7, 0xF800);
         }
-        sprite.pushSprite(0, 0);
+        framePushed(), sprite.pushSprite(0, 0);
     #endif
 }
 
@@ -363,7 +375,7 @@ void flashlightScreen(bool on) {         // 14.11: bialy ekran na pelnej jasnosc
             sprite.setTextSize(1);
             sprite.setTextColor(0x8410, TFT_WHITE);
             sprite.drawString("LATARKA - dowolny klawisz wylacza", 61, 226);
-            sprite.pushSprite(0, 0);
+            framePushed(), sprite.pushSprite(0, 0);
         } else {
             analogWrite(TFT_BL, screenBrightness);
             refreshDisplayTime = 0;
@@ -431,7 +443,7 @@ void displayShow(const String& header, const String& line1, const String& line2,
                 }
             }
         #endif
-        sprite.pushSprite(0,0);
+        framePushed(), sprite.pushSprite(0,0);
     #elif !defined(HELTEC_WSL_V3_TNC)
         const String* const lines[] = {&line1, &line2};
 
@@ -596,7 +608,7 @@ void displayShow(const String& header, const String& line1, const String& line2,
             if (menuDisplay == 0 && KEYBOARD_Utils::keyLocked())       // 15.11: klodka przed symbolem (B = blokada)
                 drawLockIcon(262, 70, KEYBOARD_Utils::lockHint() ? TFT_RED : TFT_YELLOW);
         #endif
-        sprite.pushSprite(0,0);
+        framePushed(), sprite.pushSprite(0,0);
     #elif !defined(HELTEC_WSL_V3_TNC)
         const String* const lines[] = {&line1, &line2, &line3, &line4, &line5};
 
@@ -664,15 +676,18 @@ void startupScreenHold(uint32_t minMs) {        // ekran startowy widoczny co na
 
 void startupScreen(uint8_t index, const String& version) {
     String workingFreq = "    LoRa Freq [";
+    String reg = "[";
     switch (index) {
-        case 0: workingFreq += "EU]"; break;
-        case 1: workingFreq += "PL]"; break;
-        case 2: workingFreq += "UK]"; break;
-        case 3: workingFreq += "US]"; break;
+        case 0: workingFreq += "EU]"; reg += "EU]"; break;
+        case 1: workingFreq += "PL]"; reg += "PL]"; break;
+        case 2: workingFreq += "UK]"; reg += "UK]"; break;
+        case 3: workingFreq += "US]"; reg += "US]"; break;
     }
     #ifdef HAS_POCSAG
-        displayShow(" LoRa APRS (TRACKER)", workingFreq, "  + POCSAG + GLOS", "  + WIDMO + ISM", "  + SONDA + MAPA",
-                    String("CA2RXU/SP9TKN ") + BUILD_DATE_PL, 0);       // 14.11: autorzy + data ostatniej kompilacji
+        // 21.11 (uzytkownik: "na ekranie startowym 3 kolumny z funkcjami, dodaj nowe"): 3 rowne kolumny, nowe moduly
+        (void)reg;                              // 21.11: 14 modulow w 5 wierszach; autorzy i data kompilacji (14.11) u gory
+        displayShow(String("CA2RXU/SP9TKN ") + BUILD_DATE_PL, "POCSAG   GLOS    WIDMO", "ISM      SONDA   MAPA",
+                    "RADIO70  RADIO2M SSTV", "SATELITY APRS2M  MESH", "WiFi/BT  GRA", 0);
     #else
         displayShow(" LoRa APRS", "      (TRACKER)", workingFreq, "", "", "  CA2RXU  " + version, 0);
     #endif
@@ -715,7 +730,7 @@ String fillMessageLine(const String& line, const int& length) {
 
     void displayPushFrame() {
         displayRecover();
-        sprite.pushSprite(0, 0);
+        framePushed(), sprite.pushSprite(0, 0);
     }
 
     // GLOS: odliczanie w czasie nagrywania - tylko maly prostokat (pelny ekran po SPI psul probki mikrofonu)
@@ -737,7 +752,7 @@ String fillMessageLine(const String& line, const int& length) {
     }
 
     void displayPushRegion(int x, int y, int w, int h) {
-        sprite.pushSprite(x, y, x, y, w, h);
+        framePushed(), sprite.pushSprite(x, y, x, y, w, h);
     }
 
 #endif

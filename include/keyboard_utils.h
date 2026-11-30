@@ -45,6 +45,7 @@ namespace KEYBOARD_Utils {
 
     // 15.11 (uzytkownik): BLOKADA KLAWIATURY - B na ekranie glownym wlacza, B (gdziekolwiek) wylacza; klodka przed
     // symbolem na ekranie glownym. Zablokowane: klawisze, kulka (ruch i klik) i dotyk nic nie robia.
+    bool    trackerTextEntry();                 // 29.11: menu trackera z wpisywaniem tekstu (Kulka "tylko pisanie")
     bool    keyLocked();
     bool    lockBlocks();                       // zablokowane? (tak = klodka na czerwono 1,5 s jako podpowiedz)
     bool    lockHint();

@@ -1,10 +1,12 @@
-# T-Deck Plus z mapa (14.11): pierwsze 5 partycji = huge_app.csv BEZ ZMIAN (te same adresy i rozmiary),
-# wiec ustawienia w NVS i SPIFFS zostaja po wgraniu nowej tablicy partycji, programu i mapy (bez obrazu FULL).
-# Mapa 12 MB (do konca flasha 16 MB; wymaga bootloadera z naglowkiem 16MB).
+# T-Deck Plus z mapa. 22.11 (uzytkownik: "zrob miejsce / przerob mapy"): mapa TDMAP03 (punkty jako roznice, 8,9 MB
+# zamiast 10,9) -> program 3 MB -> 5,75 MB; SPIFFS i zrzut przesuniete za program (ten sam rozmiar - obraz SPIFFS kopiowany
+# bajt w bajt pod nowy adres: narzedzia/kopia_tdeck.py wgraj ... robi to sam), mapa 9,25 MB na koncu flasha 16 MB.
+# NVS i otadata bez zmian (ustawienia w NVS zostaja). Poprzedni uklad (14.11-22.11): app0 0x10000 3 MB, spiffs 0x310000,
+# coredump 0x3F0000, mapa 0x400000 12 MB.
 # Name,   Type, SubType, Offset,  Size, Flags
 nvs,      data, nvs,     0x9000,  0x5000,
 otadata,  data, ota,     0xe000,  0x2000,
-app0,     app,  ota_0,   0x10000, 0x300000,
-spiffs,   data, spiffs,  0x310000,0xE0000,
-coredump, data, coredump,0x3F0000,0x10000,
-mapa,     data, 0x40,    0x400000,0xC00000,
+app0,     app,  ota_0,   0x10000, 0x5C0000,
+spiffs,   data, spiffs,  0x5D0000,0xE0000,
+coredump, data, coredump,0x6B0000,0x10000,
+mapa,     data, 0x40,    0x6C0000,0x940000,

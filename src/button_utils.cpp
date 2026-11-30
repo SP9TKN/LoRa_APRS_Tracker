@@ -24,6 +24,7 @@
     #include "wifibt_utils.h"           // 15.11: Dodatki -> Analizator WiFi / BT
 #endif
 #include <OneButton.h>
+#include "joystick_utils.h"          // 29.11: Kulka "tylko pisanie"
 #include "keyboard_utils.h"
 #include "configuration.h"
 #include "board_pinout.h"
@@ -41,6 +42,9 @@
 #endif
 #ifdef HAS_RADIO70
     #include "radio70_utils.h"
+#endif
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"
 #endif
 #ifdef HAS_SSTV
     #include "sstv_utils.h"
@@ -60,6 +64,20 @@
     namespace BUTTON_Utils {
 
         OneButton userButton = OneButton(BUTTON_PIN, true, true);
+        bool      physTick   = false;           // 29.11: wywolanie z fizycznego przycisku kulki (nie ze strony WWW)
+
+        bool physOff(bool ptt = false) {        // 29.11: Konfiguracja -> Kulka "tylko pisanie" - klik poza pisaniem nic
+            #ifdef HAS_VOICE
+                if (ptt && VOICE_Utils::screenActive()) return false;  // uzytkownik: wyjatek - przytrzymanie w GLOSIE nagrywa
+            #endif
+            #ifdef HAS_JOYSTICK
+                if (physTick && JOYSTICK_Utils::physBlocked()) {
+                    JOYSTICK_Utils::noteBlocked();
+                    return true;
+                }
+            #endif
+            return false;
+        }
 
         #ifdef RPC_Electronics_1W_LoRa_GPS
             OneButton userButton2 = OneButton(BUTTON2_PIN, true, true);
@@ -68,6 +86,7 @@
         #endif
 
         void singlePress1() {
+            if (physOff()) return;
             if (KEYBOARD_Utils::lockBlocks()) return;  // 15.11: blokada klawiatury
             menuTime = millis();
             #ifdef HAS_RADIO70
@@ -75,6 +94,9 @@
                     RADIO70_Utils::processKey(13);
                     return;
                 }
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) return;    // 21.11: APRS 2m - klik kulki nic
             #endif
             #ifdef HAS_SSTV
                 if (SSTV_Utils::isActive()) return;     // 18.11: SSTV - klik kulki nic (nie nadaje przypadkiem)
@@ -130,10 +152,14 @@
         #endif
 
         void longPress1() {
+            if (physOff(true)) return;
             if (KEYBOARD_Utils::lockBlocks()) return;  // 15.11: blokada klawiatury
             menuTime = millis();
             #ifdef HAS_RADIO70
                 if (RADIO70_Utils::isActive()) return;
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) return;    // 21.11: APRS 2m - klik kulki nic
             #endif
             #ifdef HAS_SSTV
                 if (SSTV_Utils::isActive()) return;
@@ -175,9 +201,13 @@
         }
 
         void doublePress1() {
+            if (physOff()) return;
             if (KEYBOARD_Utils::lockBlocks()) return;  // 15.11: blokada klawiatury (bez budzenia ekranu)
             #ifdef HAS_RADIO70
                 if (RADIO70_Utils::isActive()) return;  // 17.11: bez komend do ekranu (szyna SPI u radia)
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) return;    // 21.11: APRS 2m - klik kulki nic
             #endif
             #ifdef HAS_SSTV
                 if (SSTV_Utils::isActive()) return;
@@ -230,11 +260,15 @@
         }
 
         void multiPress1() {
+            if (physOff()) return;
             #ifdef HAS_WIFIBT
                 if (WIFIBT_Utils::isActive()) return;           // 15.11: 3x kulka w analizatorze = nic (bez menu KONFIG)
             #endif
             #ifdef HAS_RADIO70
                 if (RADIO70_Utils::isActive()) return;
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) return;    // 21.11: APRS 2m - klik kulki nic
             #endif
             #ifdef HAS_SSTV
                 if (SSTV_Utils::isActive()) return;
@@ -247,9 +281,24 @@
             menuDisplay = 9000;
         }
 
+        #ifdef HAS_WEBAPP
+            void webClick(uint8_t n) {          // 22.11 strona WWW: 1 klik, 2 podwojny, 3 potrojny, 4 dlugi
+                if (n == 2) doublePress1();
+                else if (n == 3) multiPress1();
+                else if (n == 4) {
+                    #ifdef HAS_VOICE
+                        if (VOICE_Utils::screenActive()) return;    // dlugi = nadawanie glosu do puszczenia - nie ze strony
+                    #endif
+                    longPress1();
+                } else singlePress1();
+            }
+        #endif
+
         void loop() {
             if (!Config.simplifiedTrackerMode) {
+                physTick = true;                // 29.11: callbacki z tego tick() = fizyczna kulka
                 userButton.tick();
+                physTick = false;
                 #ifdef RPC_Electronics_1W_LoRa_GPS
                     userButton2.tick();
                     userButton3.tick();

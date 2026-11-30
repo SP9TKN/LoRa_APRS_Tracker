@@ -25,11 +25,20 @@
 #include "utils.h"
 #ifdef HAS_MAP
     #include "map_utils.h"                 // 16.11: eksport KML sladu GPS
+    #ifdef HAS_ROUTES
+        #include "route_utils.h"           // 29.11: Trasy i KML (lista, KML, wysylanie, mapa T-Decka na stronie)
+    #endif
 #endif
 #include <APRSPacketLib.h>
 #include <TinyGPS++.h>
 #include <TimeLib.h>                  // 17.11: czas w KML
 #include <vector>
+#ifdef HAS_STNC
+    #include "stnc_utils.h"         // 23.11: /modem
+#endif
+#ifdef HAS_NPR
+    #include "npr_utils.h"          // 24.11: /npr
+#endif
 #ifdef HAS_SSTV
     #include "sstv_utils.h"
 #endif
@@ -63,9 +72,16 @@ extern const unsigned char favicon_data[] asm("_binary_data_embed_favicon_png_gz
 extern const unsigned char favicon_data_end[] asm("_binary_data_embed_favicon_png_gz_end");
 extern const size_t favicon_data_len = favicon_data_end - favicon_data;
 
+#include "webapp_utils.h"
+#ifdef HAS_WEBAPP     // 22.11: aplikacja WWW (ekran, przyciski, klawiatura) - stary panel pod /konfig
+extern const char web_app_html[] asm("_binary_data_embed_app_html_gz_start");
+extern const char web_app_html_end[] asm("_binary_data_embed_app_html_gz_end");
+#endif
+
 namespace WEB_Utils {
 
     AsyncWebServer server(80);
+    bool           appMode = false;         // 22.11: strona WWW w tle (zapis konfiguracji wraca do /konfig)
 
     void handleNotFound(AsyncWebServerRequest *request) {
         AsyncWebServerResponse *response = request->beginResponse(404, "text/plain", "Nie znaleziono");
@@ -236,7 +252,31 @@ namespace WEB_Utils {
                 }
                 return w;
             });
-        response->addHeader("Content-Disposition", "attachment; filename=\"slad_gps.kml\"");
+        // 23.11 (uzytkownik: "slad kml tytuluj aktualna data i godzina pobrania, aby nazwy roznych pobran byly rozne"):
+        // nazwa od strony (zegar komputera / telefonu, ?n=...), bez niej z zegara T-Decka (GPS), bez czasu - stara
+        String fn;
+        if (request->hasParam("n")) {
+            fn = request->getParam("n")->value();
+            bool ok = fn.length() >= 5 && fn.length() <= 60 && fn.endsWith(".kml");
+            for (unsigned i = 0; ok && i < fn.length(); i++) {
+                const char c = fn[i];
+                ok = isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.';
+            }
+            if (!ok) fn = "";
+        }
+        if (!fn.length()) {
+            const time_t t = now();
+            if (year(t) >= 2024) {
+                const time_t l = Utils::toLocal(t);
+                char b[48];
+                snprintf(b, sizeof(b), "slad_gps_%04d-%02d-%02d_%02d-%02d-%02d.kml", year(l), month(l), day(l), hour(l),
+                         minute(l), second(l));
+                fn = b;
+            } else {
+                fn = "slad_gps.kml";
+            }
+        }
+        response->addHeader("Content-Disposition", "attachment; filename=\"" + fn + "\"");
         request->send(response);
     }
     #endif
@@ -480,7 +520,7 @@ namespace WEB_Utils {
         if (saveSuccess) {
             Serial.println("Configuration saved successfully");
             AsyncWebServerResponse *response = request->beginResponse(302, "text/html", "");
-            response->addHeader("Location", "/?success=1");
+            response->addHeader("Location", appMode ? "/konfig?success=1" : "/?success=1");
             request->send(response);
 
             displayToggle(false);
@@ -548,7 +588,24 @@ namespace WEB_Utils {
         request->send(response);
     }
 
-    void setup() {
+    #ifdef HAS_WEBAPP
+    void handleApp(AsyncWebServerRequest *request) {
+        AsyncWebServerResponse *response = request->beginResponse(200, "text/html", (const uint8_t*)web_app_html,
+                                                                  (size_t)(web_app_html_end - web_app_html));
+        response->addHeader("Content-Encoding", "gzip");
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
+    }
+    #endif
+
+    void routes(bool app) {
+        #ifdef HAS_WEBAPP
+            if (app) {
+                server.on("/", HTTP_GET, handleApp);
+                server.on("/konfig", HTTP_GET, handleHome);
+                WEBAPP_Utils::routes(server);   // 22.11: zakladka WiFi
+            } else
+        #endif
         server.on("/", HTTP_GET, handleHome);
         server.on("/status", HTTP_GET, handleStatus);
         if (!rxLock) rxLock = xSemaphoreCreateMutex();
@@ -567,10 +624,39 @@ namespace WEB_Utils {
         #ifdef HAS_SSTV
             SSTV_Utils::webRoutes(server);          // 18.11: /sstv - obrazy do nadania SSTV (karta albo pamiec)
         #endif
+        #ifdef HAS_STNC
+            STNC_Utils::webRoutes(server);          // 23.11: /modem - terminal i pliki modemu STNC (NPRv2)
+        #endif
+        #ifdef HAS_NPR
+            NPR_Utils::webRoutes(server);           // 24.11: /npr - siec NPR (panel jak NPRv2, terminal, pliki)
+        #endif
+        #ifdef HAS_ROUTES
+            ROUTE_Utils::webRegister(server);       // 29.11: /trasy, /trasa.kml, /kml-upload, /mapa-info, /mapa-kafle
+        #endif
 
         server.onNotFound(handleNotFound);
+    }
 
+    void setup() {
+        routes(false);
         server.begin();
     }
+
+    #ifdef HAS_WEBAPP
+    void setupApp(AsyncWebHandler* extra) {     // 22.11: trasy raz (ponowne wlaczenie = tylko begin)
+        static bool done = false;
+        appMode = true;
+        if (!done) {                            // raz: serwer slucha do restartu (stop strony = tylko WiFi)
+            if (extra) server.addHandler(extra);
+            routes(true);
+            server.begin();
+            done = true;
+        }
+    }
+
+    void end() {
+        server.end();
+    }
+    #endif
 
 }

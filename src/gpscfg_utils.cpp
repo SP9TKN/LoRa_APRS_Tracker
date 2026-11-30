@@ -8,6 +8,7 @@
  * This file is part of LoRa APRS Tracker (GPL-3.0-or-later).
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include "board_pinout.h"
 #include "gpscfg_utils.h"
 #include "utils.h"                  // 15.11: czas UTC / PL
@@ -178,11 +179,10 @@ namespace GPSCFG_Utils {
             h.lon    = gps.location.isValid() ? (int32_t)lround(gps.location.lng() * 1e7) : 0;
             h.alt    = gps.altitude.isValid() ? (int32_t)lround(gps.altitude.meters() * 100.0) : 0;
             h.utc    = (timeStatus() != timeNotSet && year() >= 2026) ? (uint32_t)now() : 0;
-            File f = SPIFFS.open(DB_TMP, FILE_WRITE);
-            if (f) {
-                f.write((const uint8_t*)&h, sizeof(h));
-                f.write(dump, dumpLen);
-                f.close();
+            MemOut f;                               // 23.11: zapis z kontrola
+            f.write((const uint8_t*)&h, sizeof(h));
+            f.write(dump, dumpLen);
+            if (f.saveNew(SPIFFS, DB_TMP)) {
                 SPIFFS.remove(DB_FILE);
                 SPIFFS.rename(DB_TMP, DB_FILE);
             }

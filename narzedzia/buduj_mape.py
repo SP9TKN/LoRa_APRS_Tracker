@@ -1,4 +1,6 @@
-# Budowa pliku mapy T-Decka (partycja "mapa", 0x400000, max 12 MB) z danych OSM pobranych przez pobierz_osm.py.
+# Budowa pliku mapy T-Decka z danych OSM pobranych przez pobierz_osm.py. 22.11: wynik (TDMAP02) przekonwertuj na TDMAP03
+# (python mapa_tdmap03.py mapa.bin mapa3.bin) - partycja "mapa" ma od 22.11 0x940000 B (9,25 MB) pod 0x6C0000;
+# wgrywanie: kopia_tdeck.py wgraj COMx firmware.bin partitions.bin mapa3.bin (MAXSIZE nizej = limit pliku TDMAP02).
 # Format "TDMAP01" (little endian), czytany na urzadzeniu przez mmap partycji:
 #   naglowek 64 B: magic[8], rozmiar u32, crc32 u32 (od bajtu 64 do konca), lat0_e5 i32, lon0_e5 i32,
 #                  2 poziomy x {dlat_e5 i32, dlon_e5 i32, nx u16, ny u16, indeks u32}, atrybucja u32, data u32

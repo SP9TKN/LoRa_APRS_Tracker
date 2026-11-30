@@ -33,6 +33,20 @@ namespace LoRa_Utils {
 
     void setFlag();
     int  validPower(int requested);
+    void setPower(int requested);
+    void applyPower(int requested);     // 29.11: moc z menu Konfiguracja - od razu, radio wraca do odbioru
+
+    // 29.11 (uzytkownik): poziomy w menu Konfiguracja -> Moc LoRa
+    constexpr int MOC_POZIOMOW = 5;
+    constexpr int MOC_POZIOMY[MOC_POZIOMOW] = {10, 14, 17, 20, 22};
+    inline int mocIndeks(int dBm) {     // najblizszy poziom (moc z konfiguracji moze byc dowolna)
+        int best = 0;
+        for (int i = 1; i < MOC_POZIOMOW; i++) {
+            const int a = MOC_POZIOMY[i] - dBm, b = MOC_POZIOMY[best] - dBm;
+            if ((a < 0 ? -a : a) < (b < 0 ? -b : b)) best = i;
+        }
+        return best;
+    }
     void changeFreq();
     void setup();
     void sendNewPacket(const String& newPacket);

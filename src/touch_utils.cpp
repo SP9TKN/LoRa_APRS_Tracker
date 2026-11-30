@@ -23,6 +23,15 @@
 #ifdef HAS_GAME
     #include "game_utils.h"     // 20.11: Wyscigi
 #endif
+#ifdef HAS_MESH
+    #include "mesh_utils.h"     // 20.11: Mesh
+#ifdef HAS_APRS2
+    #include "aprs2_utils.h"    // 21.11: APRS 2m
+#endif
+#endif
+#ifdef HAS_SAT
+    #include "sat_utils.h"      // 21.11: Satelity
+#endif
 #include "keyboard_utils.h"     // 15.11: blokada klawiatury (dotyk tez)
 #include "display.h"            // touchCalibScreen (kalibracja dotyku), wiersze menu
 #ifdef HAS_GPSINFO
@@ -151,6 +160,15 @@ extern bool flashlight;
             #ifdef HAS_GAME
                 if (GAME_Utils::isActive()) return true;
             #endif
+            #ifdef HAS_MESH
+                if (MESH_Utils::isActive()) return true;
+            #endif
+            #ifdef HAS_APRS2
+                if (APRS2_Utils::isActive()) return true;
+            #endif
+            #ifdef HAS_SAT
+                if (SAT_Utils::isActive()) return true;
+            #endif
             #ifdef HAS_RADIO70
                 if (RADIO70_Utils::isActive()) return true;
             #endif
@@ -180,6 +198,7 @@ extern bool flashlight;
 
         // ---------------------------------------------------------- 14.11: wl./wyl. i kalibracja (NVS "dotyk")
         bool        touchOn = true;
+        bool        webEv   = false;        // 22.11: zdarzenie ze strony WWW (dziala tez przy wylaczonym dotyku)
         uint8_t     calStep = 0;                    // 0 brak, 1 = pierwszy celownik, 2 = drugi
         int16_t     calRaw[2][2];
         int16_t     lastRawX = 0, lastRawY = 0;     // surowy punkt GT911 (x, y) ostatniego dotkniecia
@@ -293,7 +312,7 @@ extern bool flashlight;
                     return true;
                 }
             #endif
-            if (!touchOn) return false;
+            if (!touchOn && !webEv) return false;
             if (!displayState) {                    // ekran zgaszony (ECO): dotyk tylko budzi, bez Wyslij/Menu
                 displayToggle(true);
                 displayTime = millis();
@@ -310,9 +329,9 @@ extern bool flashlight;
 
         void releaseTap(uint16_t x, uint16_t y, uint32_t durMs) {     // stukniecie poza mapa (x, y w ukladzie dotyku)
             if (consumeTouch()) return;
-            if (!touchOn || durMs >= 600 || calStep) return;
-            if (menuDisplay == 9200) {              // 14.11: INFO ekranu glownego - stukniecie zamyka
-                menuDisplay = 0;
+            if ((!touchOn && !webEv) || durMs >= 600 || calStep) return;
+            if (menuDisplay == 9200 || menuDisplay == 9201) {  // INFO ekranu glownego: stukniecie = strona 2 / zamyka
+                menuDisplay = menuDisplay == 9200 ? 9201 : 0;
                 refreshDisplayTime = 0;
                 return;
             }
@@ -337,7 +356,7 @@ extern bool flashlight;
             gStartX = gLastX = x;
             gStartY = gLastY = y;
             gDrag = false;
-            gConsumed = flashlight || (touchOn && (!displayState || (int32_t)(popupUntilMs - millis()) > 0));
+            gConsumed = flashlight || ((touchOn || webEv) && (!displayState || (int32_t)(popupUntilMs - millis()) > 0));
         }
 
         void gestureMove(int16_t x, int16_t y) {
@@ -356,7 +375,7 @@ extern bool flashlight;
                 return;
             }
             gTapMs = 0;
-            if (!touchOn || calStep || (!otherScreen() && gStartY >= MENU_BOTTOM)) return;     // nie z przyciskow
+            if ((!touchOn && !webEv) || calStep || (!otherScreen() && gStartY >= MENU_BOTTOM)) return;     // nie z przyciskow
             int dx = gLastX - gStartX, dy = gLastY - gStartY;
             if (abs(dx) * 2 > abs(dy) * 3 && abs(dx) >= SWIPE_MIN) {
                 trackballStep(dx > 0 ? 3 : 2);      // w prawo = dalej, w lewo = wstecz
@@ -424,6 +443,42 @@ extern bool flashlight;
             #endif
             gestureUp(durMs);
         }
+
+        #ifdef HAS_WEBAPP
+            void webPointer(uint8_t e, int16_t x, int16_t y) {     // 22.11 strona WWW: 0 dol, 1 ruch, 2 gora (uklad ekranu)
+                static uint32_t downMs = 0;
+                static bool     isDown = false;
+                const int16_t tx = constrain(x, 0, 319), ty = constrain(240 - y, 0, 239);    // uklad dotyku
+                if (e == 0) {
+                    if (KEYBOARD_Utils::keyLocked()) {
+                        KEYBOARD_Utils::lockBlocks();               // jak prawdziwy dotyk: klodka
+                        return;
+                    }
+                    if (!displayState) {                            // zgaszony ekran: strona od razu dziala (bez budzenia)
+                        displayToggle(true);
+                        displayTime = millis();
+                        displayState = true;
+                    }
+                    webEv = true;
+                    isDown = true;
+                    downMs = millis();
+                    touchX = tx;
+                    touchY = ty;
+                    pointerDown(tx, ty);
+                    webEv = false;
+                } else if (isDown) {
+                    webEv = true;
+                    touchX = tx;
+                    touchY = ty;
+                    if (e == 1) pointerMove(tx, ty);
+                    else {
+                        isDown = false;
+                        pointerUp(millis() - downMs);
+                    }
+                    webEv = false;
+                }
+            }
+        #endif
 
         #ifdef DEV_DIAG
             void diagGesture(int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint32_t durMs) {     // uklad ekranu

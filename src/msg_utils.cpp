@@ -16,6 +16,7 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include <Preferences.h>
 #include "aprs_comment.h"
 #include <APRSPacketLib.h>
@@ -70,6 +71,7 @@ extern bool                 SleepModeActive;
 
 String  lastMessageSaved        = "";
 int     numAPRSMessages         = 0;
+int     numAPRSRead             = 0;            // 20.11: ile pierwszych wiadomosci z pliku przeczytanych (NVS "wiad"/"czyt")
 int     numWLNKMessages         = 0;
 bool    noAPRSMsgWarning        = false;
 bool    noWLNKMsgWarning        = false;
@@ -135,6 +137,41 @@ namespace MSG_Utils {
         return numAPRSMessages;
     }
 
+    // 20.11 (uzytkownik: "wiadomosci lora - brakuje mi oznacz jako przeczytane"): plik wiadomosci tylko sie dopisuje,
+    // wiec wystarczy licznik przeczytanych od poczatku pliku. Baner "NOWE WIAD." na ekranie glownym tylko dla
+    // nieprzeczytanych; czytnik zaczyna od pierwszej nieprzeczytanej, wyswietlona = przeczytana.
+    void saveReadAPRS() {
+        Preferences p;
+        p.begin("wiad", false);
+        p.putInt("czyt", numAPRSRead);
+        p.end();
+    }
+
+    int getUnreadAPRS() {
+        const int u = numAPRSMessages - numAPRSRead;
+        return u > 0 ? u : 0;
+    }
+
+    int firstUnreadAPRS() {
+        return getUnreadAPRS() > 0 ? numAPRSRead : 0;
+    }
+
+    void markReadAPRS(int count) {
+        if (count > numAPRSMessages) count = numAPRSMessages;
+        if (count <= numAPRSRead) return;
+        numAPRSRead = count;
+        saveReadAPRS();
+    }
+
+    void markAllReadAPRS() {
+        markReadAPRS(numAPRSMessages);
+    }
+
+    void setReadAPRS(int count) {
+        numAPRSRead = count < 0 ? 0 : (count > numAPRSMessages ? numAPRSMessages : count);
+        saveReadAPRS();
+    }
+
     int getNumWLNKMails() {
         return numWLNKMessages;
     }
@@ -145,41 +182,42 @@ namespace MSG_Utils {
             return;
         }
 
-        File fileToReadAPRS = SPIFFS.open("/aprsMessages.txt");
-        if(!fileToReadAPRS) {
-            Serial.println("Failed to open APRS_Msg for reading");
-            return;
-        }
-
-        std::vector<String> v1;
-        while (fileToReadAPRS.available()) {
-            v1.push_back(fileToReadAPRS.readStringUntil('\n'));
-        }
-        fileToReadAPRS.close();
-
+        // 20.11: brak pliku = 0 wiadomosci (wczesniej zostawala stara liczba - np. baner po "Usun" do restartu -
+        // a bez pliku APRS nie byly liczone maile Winlink)
         numAPRSMessages = 0;
-        for (String s1 : v1) {
-            numAPRSMessages++;
+        if (SPIFFS.exists("/aprsMessages.txt")) {
+            File fileToReadAPRS = SPIFFS.open("/aprsMessages.txt");
+            if (fileToReadAPRS) {
+                while (fileToReadAPRS.available()) {
+                    fileToReadAPRS.readStringUntil('\n');
+                    numAPRSMessages++;
+                }
+                fileToReadAPRS.close();
+            }
         }
-        logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Number of APRS Messages : %s", String(numAPRSMessages));
-
-        File fileToReadWLNK = SPIFFS.open("/winlinkMails.txt");
-        if(!fileToReadWLNK) {
-            Serial.println("Failed to open Winlink_Msg for reading");
-            return;
+        {
+            Preferences p;
+            p.begin("wiad", false);
+            numAPRSRead = p.getInt("czyt", 0);
+            p.end();
+            if (numAPRSRead > numAPRSMessages) numAPRSRead = numAPRSMessages;
+            if (numAPRSRead < 0) numAPRSRead = 0;
         }
-
-        std::vector<String> v2;
-        while (fileToReadWLNK.available()) {
-            v2.push_back(fileToReadWLNK.readStringUntil('\n'));
-        }
-        fileToReadWLNK.close();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Number of APRS Messages : %d (nieprzeczytanych %d)",
+                   numAPRSMessages, numAPRSMessages - numAPRSRead);
 
         numWLNKMessages = 0;
-        for (String s2 : v2) {
-            numWLNKMessages++;
+        if (SPIFFS.exists("/winlinkMails.txt")) {
+            File fileToReadWLNK = SPIFFS.open("/winlinkMails.txt");
+            if (fileToReadWLNK) {
+                while (fileToReadWLNK.available()) {
+                    fileToReadWLNK.readStringUntil('\n');
+                    numWLNKMessages++;
+                }
+                fileToReadWLNK.close();
+            }
         }
-        logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Number of Winlink Mails : %s", String(numWLNKMessages));
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Number of Winlink Mails : %d", numWLNKMessages);
     }
 
     void loadMessagesFromMemory(uint8_t typeOfMessage) {
@@ -252,6 +290,8 @@ namespace MSG_Utils {
         }
         if (typeOfFile == 0) {  //APRS
             SPIFFS.remove("/aprsMessages.txt");
+            numAPRSRead = 0;                            // 20.11: licznik przeczytanych od nowa
+            saveReadAPRS();
         } else if (typeOfFile == 1) {   //WLNK
             SPIFFS.remove("/winlinkMails.txt");
         }
@@ -261,34 +301,28 @@ namespace MSG_Utils {
     void saveNewMessage(uint8_t typeMessage, const String& station, const String& newMessage) {
         String message = newMessage;
         if (typeMessage == 0 && lastMessageSaved != message) {   //APRS
-            File fileToAppendAPRS = SPIFFS.open("/aprsMessages.txt", FILE_APPEND);
-            if(!fileToAppendAPRS) {
-                Serial.println("There was an error opening the file for appending");
-                return;
-            }
+            MemOut fileToAppendAPRS;                // 23.11: dopisanie z kontrola rozmiaru
             message.trim();
-            if(!fileToAppendAPRS.println(station + "," + message)) {
+            fileToAppendAPRS.println(station + "," + message);
+            if (!fileToAppendAPRS.append(SPIFFS, "/aprsMessages.txt")) {
                 Serial.println("File append failed");
+                return;
             }
             lastMessageSaved = message;
             numAPRSMessages++;
-            fileToAppendAPRS.close();
             if (Config.notification.ledMessage) {
                 messageLed = true;
             }
         } else if (typeMessage == 1 && lastMessageSaved != message) {    //WLNK
-            File fileToAppendWLNK = SPIFFS.open("/winlinkMails.txt", FILE_APPEND);
-            if(!fileToAppendWLNK) {
-                Serial.println("There was an error opening the file for appending");
-                return;
-            }
+            MemOut fileToAppendWLNK;                // 23.11: dopisanie z kontrola rozmiaru
             message.trim();
-            if(!fileToAppendWLNK.println(message)) {
+            fileToAppendWLNK.println(message);
+            if (!fileToAppendWLNK.append(SPIFFS, "/winlinkMails.txt")) {
                 Serial.println("File append failed");
+                return;
             }
             lastMessageSaved = message;
             numWLNKMessages++;
-            fileToAppendWLNK.close();
             if (Config.notification.ledMessage) {
                 messageLed = true;
             }

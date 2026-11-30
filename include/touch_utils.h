@@ -20,6 +20,7 @@
 #define TOUCH_UTILS_H_
 
 #include <Arduino.h>
+#include "board_pinout.h"
 
 
 struct TouchButton {
@@ -41,6 +42,9 @@ namespace TOUCH_Utils {
     void startCalibration();                        // 2 celowniki, wynik w NVS
     bool calibrating();
     void cancelCalibration();
+    #ifdef HAS_WEBAPP
+        void webPointer(uint8_t e, int16_t x, int16_t y);  // 22.11 strona WWW: dotyk (0 dol, 1 ruch, 2 gora; uklad ekranu)
+    #endif
     #ifdef DEV_DIAG
         void diagTap(uint16_t x, uint16_t y);       // test: stukniecie poza mapa (surowe wspolrzedne dotyku)
         void diagTapRaw(int16_t px, int16_t py);    // test: surowy punkt GT911 (kalibracja)

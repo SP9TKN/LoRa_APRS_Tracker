@@ -18,6 +18,7 @@ namespace POCSAG_Utils {
 
     void setup();               // po LoRa_Utils::setup(): wczytaj ustawienia i historie (start zawsze w CA2RXU)
     bool isActive();
+    bool textEntry();                   // 29.11: pisanie (tresc, pole ustawien) - Kulka "tylko pisanie"
     void enter();               // przelacz radio na POCSAG
     void exit();                // powrot do LoRa APRS
     void loop();                // glowna petla w trybie POCSAG

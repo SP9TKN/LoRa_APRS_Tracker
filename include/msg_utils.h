@@ -38,6 +38,11 @@ namespace MSG_Utils {
     bool    warnNoWLNKMails();
     const String getLastHeardTracker();
     int     getNumAPRSMessages();
+    int     getUnreadAPRS();                    // 20.11: nieprzeczytane (baner ekranu glownego, "Czytaj (n, nowe k)")
+    int     firstUnreadAPRS();                  // 20.11: czytnik zaczyna od pierwszej nieprzeczytanej (0 = wszystkie przeczytane)
+    void    markReadAPRS(int count);            // 20.11: pierwsze count wiadomosci przeczytane (czytnik)
+    void    markAllReadAPRS();                  // 20.11: Wiadomosci -> Oznacz przeczytane
+    void    setReadAPRS(int count);             // 20.11: licznik przeczytanych wprost (#MSGREAD - test i przywrocenie)
     int     getNumWLNKMails();
     void    loadNumMessages();
     void    loadMessagesFromMemory(uint8_t typeOfMessage);

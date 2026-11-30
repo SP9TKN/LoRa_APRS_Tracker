@@ -16,6 +16,7 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
 #include <APRSPacketLib.h>
 #include <TinyGPS++.h>
 #include <SPIFFS.h>
@@ -278,11 +279,10 @@ namespace STATION_Utils {
             default: return; // Invalid type, exit function
         }
 
-        File fileIndex = SPIFFS.open(filePath, "w");
-        if (!fileIndex) return;
-
+        MemOut fileIndex;                           // 23.11: zapis z kontrola przez plik tymczasowy
         String dataToSave = String(index);
-        if (fileIndex.println(dataToSave)) {
+        fileIndex.println(dataToSave);
+        if (fileIndex.saveAtomic(SPIFFS, filePath)) {
             String logMessage;
             switch (type) {
                 case 0: logMessage = "New Callsign Index"; break;
@@ -292,7 +292,6 @@ namespace STATION_Utils {
             }
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "%s saved to SPIFFS", logMessage.c_str());
         }
-        fileIndex.close();
     }
 
     void loadIndex(uint8_t type) {

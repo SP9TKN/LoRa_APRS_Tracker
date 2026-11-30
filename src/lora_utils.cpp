@@ -17,6 +17,7 @@
  */
 
 #include <RadioLib.h>
+#include <esp_heap_caps.h>
 #include <logger.h>
 #include <SPI.h>
 #include "notification_utils.h"
@@ -111,6 +112,12 @@ namespace LoRa_Utils {
         if (state != RADIOLIB_ERR_NONE) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "LoRa", "setOutputPower failed! State: %d", state);    // log and keep going
         }
+    }
+
+    void applyPower(int requested) {    // 29.11: zmiana z menu - radio z odbioru na chwile w gotowosc i z powrotem
+        radio.standby();
+        setPower(requested);
+        radio.startReceive();
     }
 
     void changeFreq() {
@@ -445,14 +452,18 @@ namespace LoRa_Utils {
 
     void diagNoise(uint32_t ms) {                   // tracker w odbiorze: chwilowy RSSI co ~2 ms (zajety kanal tez wchodzi)
         if (ms > 20000) ms = 20000;
-        static float v[4000];
+        float* v = (float*)heap_caps_malloc(4000 * sizeof(float), MALLOC_CAP_SPIRAM);   // 22.11: bylo static 16 KB RAM (WiFi)
+        if (!v) return;
         int n = 0;
         const uint32_t t0 = millis();
         while (millis() - t0 < ms && n < 4000) {
             v[n++] = radio.getRSSI(false);
             delay(2);
         }
-        if (!n) return;
+        if (!n) {
+            free(v);
+            return;
+        }
         for (int i = 1; i < n; i++) {               // sortowanie przez wstawianie (do 4000 probek, raz na test)
             const float x = v[i];
             int j = i - 1;
@@ -464,6 +475,7 @@ namespace LoRa_Utils {
         }
         Serial.printf("#LORANF n=%d min=%.1f p10=%.1f med=%.1f p90=%.1f max=%.1f dBm\n", n, (double)v[0], (double)v[n / 10],
                       (double)v[n / 2], (double)v[n * 9 / 10], (double)v[n - 1]);
+        free(v);
     }
 
 }

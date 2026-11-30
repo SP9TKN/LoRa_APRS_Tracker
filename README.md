@@ -1,4 +1,4 @@
-# T-Deck Plus: LoRa APRS + POCSAG + Voice + Spectrum + SSTV + Radio70 + Racing
+# T-Deck Plus: LoRa APRS + Routes & 2D navigation + POCSAG + Voice + Spectrum + SSTV + MESH + Satellites + NPR
 
 > [!IMPORTANT]
 > **🇵🇱 This firmware is in Polish.** All menus, screens, INFO pages, the web panel and the user
@@ -14,9 +14,94 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
 
 <p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus running this firmware"></p>
 
+## New in v2026-11-30
+
+### Routes (KML) and 2D navigation
+
+| | | |
+|:---:|:---:|:---:|
+| ![Routes](docs/screenshots/20_routes_list.png)<br>**ROUTES — saved routes and trips** | ![Route details](docs/screenshots/21_route_details.png)<br>**Details — speed and altitude profile** | ![Route map](docs/screenshots/22_route_map.png)<br>**Route on the map, coloured by speed** |
+| ![Replay heading up](docs/screenshots/23_replay_heading_up.png)<br>**Replay — heading up (map rotates)** | ![Replay north up](docs/screenshots/24_replay_north_up.png)<br>**Replay — north up** | ![Live navigation](docs/screenshots/25_live_navigation.png)<br>**Live navigation while recording** |
+| ![Save recording](docs/screenshots/26_recording_save.png)<br>**Saving a recorded route** | ![Navigation along a route](docs/screenshots/27_navigation_along_route.png)<br>**Navigation along a saved route** | ![Trackball option](docs/screenshots/29_trackball_option.png)<br>**Configuration → Trackball** |
+
+- **ROUTES** (map → **R**): saved routes (orange dot) and trips taken automatically from your own GPS track
+  (green dot, a new trip starts after a stop longer than 15 minutes). **N** starts / stops recording — the
+  recording gets a name typed on the keyboard and is stored in the T-Deck; **Z** saves any trip permanently;
+  **K** deletes a saved route or a single trip (with a question; the rest of the track stays).
+- **KML is decoded on the T-Deck itself:** `gx:Track` with time, altitude and every data array (speed, course,
+  satellites, HDOP, heart rate, …), `LineString`, `MultiTrack`, named points with descriptions, folders, CDATA.
+  Speed units in the file are detected automatically (km/h, m/s or knots — compared with the speed calculated
+  from the points); without speed in the file it is calculated. Routes are stored compactly (~11 bytes per point).
+- **Details:** date and times, total and moving time, distance, average / moving / max speed, altitude range,
+  climbs and descents, data fields in the file, speed profile (colours) with altitude (white line).
+- **Replay as 2D navigation** (**O**): the marker follows the route at the recorded pace; **ENTER** pause,
+  **Y / U** slower / faster (×1 … ×200), **A / D** one minute back / forward, stops longer than a minute are
+  skipped. Big speed, time, date, course and altitude of the point at the top; the driven part is coloured,
+  the rest dimmed.
+- **P = north up or adaptive north:** with adaptive north the map rotates smoothly with the direction of travel
+  (from 5 km/h) and keeps the last heading when stopped; a compass in the corner shows north, labels stay level.
+- **Live navigation** (map → **V**): the same view from GPS — speed, course, distance and time since start;
+  along a selected route also the distance to the end and the distance from the route.
+
+### Web panel: routes and KML
+
+| | |
+|:---:|:---:|
+| ![Web route viewer](docs/screenshots/31_web_route_viewer.jpg)<br>**Files → Routes and KML — route on the T-Deck map** | ![Exported image](docs/screenshots/33_route_image_1080x1920.jpg)<br>**"Save PNG image" — phone format** |
+
+![Exported image 1920x1080](docs/screenshots/32_route_image_1920x1080.jpg)
+
+- List of routes from the T-Deck with **Show**, **KML**, **Save** and **Delete**; **Send KML to the T-Deck**
+  (the T-Deck decodes it and stores it as a route); **Open KML from the computer** works without uploading
+  (also `.kmz`).
+- The viewer draws the route on **the T-Deck's own offline map** (works without internet, also on the
+  T-Deck's access point): colour by speed or altitude, statistics, speed and altitude chart, hovering the
+  route or the chart shows every value of the point, replay, table of all points and CSV export.
+- **Save PNG image:** 1920×1080, 1080×1080, 1080×1920 (phone) or 3840×2160 — map with the coloured route,
+  title, date, statistics, legend and chart.
+- KML downloaded from the T-Deck contains time, altitude, speed, course and every data array — Google Earth
+  shows the time slider.
+
+### Other new modules since 2026-11-20
+
+| | |
+|:---:|:---:|
+| ![NPR](docs/screenshots/30_npr.png)<br>**NPR — file transfer, 2GFSK 300 kb/s** | ![Configuration](docs/screenshots/28_config_power_trackball.png)<br>**Configuration — LoRa power and trackball** |
+
+- **MESH** (**E**): receiver for **Meshtastic and MeshCore** at the same time (receive only) — the preset is
+  found automatically; node list with telemetry, messages from public channels (with reactions and replies),
+  packets, node history and a map of nodes; 500 nodes kept after restart.
+- **SATELLITES** (**Z**): amateur satellites from TLE (downloaded over WiFi from CelesTrak) — next passes,
+  live azimuth / elevation / distance / Doppler, polar plot, pass screen with the elevation chart, world map
+  with the footprint and ground track; **R** listens to an FM satellite in Radio70 and **Z** receives SSTV
+  from a satellite, both with automatic Doppler correction.
+- **APRS 2 m** (**A**, experimental): APRS AFSK 1200 on 144.800 MHz received directly by the SX1262 —
+  outside its specification and through the 433 MHz antenna path, so only strong stations; station list
+  with APRS symbols, packets, messages, map. **U** = FM receiver for 2 m, **N** = list of LoRa APRS stations
+  with symbols.
+- **Web app** (Configuration → WiFi / WWW or 3× trackball click): live view of the T-Deck screen, buttons
+  generated from the screen's shortcut bar with descriptions, the T-Deck keyboard, trackball and touch;
+  **Files** (SSTV images, routes, KML), **WiFi** (home networks — the panel is reachable in your home
+  network too), the original configuration panel.
+- **NPR — New Packet Radio** (web panel → NPR): the T-Deck works in an NPR-70 compatible network as a client
+  or master — 2GFSK 100 / 180 / 300 kb/s, IP over radio, chat with delivery confirmation and file transfer,
+  T-Deck ↔ T-Deck and with NPR-70 / NPRv2 modems. **Turbo** between two T-Decks: GFSK 300 kb/s point-to-point,
+  ~30 kB/s. Turbo and relaying through a modem need an experimental modem firmware that is **not** part of
+  this repository — with a standard modem the T-Deck uses normal NPR. An experimental STNC client for
+  NPRv2 modems is on the `/modem` page.
+- **Configuration → LoRa power** (10 / 14 / 17 / 20 / 22 dBm, applied at once, kept per LoRa profile) and
+  **Configuration → Trackball: always / typing only** — with *typing only* the trackball (roll and click)
+  works only when typing text (callsign, message, status, frequency, password, route name), so shocks in a
+  car do not move maps and menus; holding the trackball in VOICE still records. Touch and the web panel
+  are not affected.
+- **More space and reliability:** new flash layout (program area 5.75 MB) and a more compact map format
+  (TDMAP03, same content, ~19 % smaller); every write to the internal file system is verified; a freeze
+  in APRS 2 m fixed; main loop watchdog with the restart reason logged.
+
 ## Screenshots
 
-Screenshots taken from the device over USB. Message contents and other stations' callsigns are blurred.
+Screenshots taken from the device over USB. Message contents and other stations' callsigns are blurred; routes
+in the screenshots are test data.
 
 | | | |
 |:---:|:---:|:---:|
@@ -79,6 +164,11 @@ screen the **I** key opens an INFO page explaining keys, colours and touch.
 | **SSTV** (S) | Receive (from Radio70 or the microphone) and transmit SSTV images: Martin M1, Scottie S1, Robot 36, PD90 with VIS header; frequency memories shared with Radio70 |
 | **ISM decoder** (T) | Temperature sensors, weather stations and remotes: **N** = frequency (433.92 / 433.42 / 868.3 / 315 MHz), **F** = modulation on that frequency — OOK (rtl_433 decoders), FSK Bresser 7-in-1, FSK Ecowitt / Fine Offset; weather charts, 24 h list |
 | **Racing** (J) | Top-down car race on real streets from the map: training with computer opponents or 2–4 T-Decks over radio (see above) |
+| **Routes** (map → R) | Saved routes and trips from the GPS track, KML decoded on the T-Deck, recording, replay as 2D navigation, navigation along a route (see above) |
+| **Navigation** (map → V) | Live 2D navigation from GPS with north up or adaptive north |
+| **MESH** (E) | Meshtastic and MeshCore receiver: nodes, messages, packets, node map |
+| **Satellites** (Z) | Passes, live azimuth / elevation / Doppler, world map, FM and SSTV reception with Doppler correction |
+| **APRS 2 m** (A) | Experimental APRS 144.800 MHz receiver on the SX1262; **U** = 2 m FM receiver; **N** = LoRa station list |
 | **GPS info** (G) | Sky view (all GNSS systems), position, altitude, speed, Maidenhead locator |
 | **WiFi / BT analyzer** | 2.4 GHz WiFi networks and Bluetooth LE devices (including trackers) |
 
@@ -106,7 +196,8 @@ Detailed user manual (Polish): [docs/INSTRUKCJA.md](docs/INSTRUKCJA.md).
 - Digits and symbols: **Alt** + key (printed on the keys); **Shift + $** types `=`. In frequency and RIC
   fields letters work as digits: W E R S D F Z X C = 1…9, O = 0, M = decimal point.
 - Main screen shortcuts: **M** map, **P** POCSAG, **V** voice, **W** spectrum, **R** Radio70, **S** SSTV,
-  **T** ISM decoder, **G** GPS info, **J** racing, **B** keyboard lock, **K** keyboard backlight,
+  **T** ISM decoder, **G** GPS info, **J** racing, **E** MESH, **Z** satellites, **A** APRS 2 m,
+  **U** 2 m receiver, **N** LoRa station list, **B** keyboard lock, **K** keyboard backlight,
   **L** flashlight; **D**, ENTER or trackball right = menu (digits 1–6 choose a menu item).
 
 **Trackball** — up / down / left / right; in the tracker menu right = next, left = back;
@@ -122,9 +213,14 @@ click = down, long press = ENTER, double click = back.
 **Maps** (map, fox map, radiosonde map — touch always works here)
 - **Z / X** zoom out / in (0.5 m … 4 km per pixel), trackball or **W S A D** pan, **C** centre on my
   position and follow, **N / B** next / previous station, **ENTER** details of the station nearest the
-  centre, **K** clear my track and frames (with a question), **Q** exit;
+  centre, **K** clear my track and frames (with a question), **R** ROUTES, **V** live navigation, **Q** exit;
 - touch: tap a station or one of my frames = details, drag with one finger = pan,
   **pinch with two fingers = zoom** (the place under the fingers stays under the fingers).
+
+**Routes and navigation** — list: **W / S** select, **ENTER** details, **M** map, **O** replay, **V** navigation
+along the route, **N** record / stop and save, **Z** save a trip, **K** delete, **B / N** previous / next in the
+details, **Q** back. Replay: **ENTER** pause, **Y / U** pace, **A / D** one minute back / forward, **Z / X** or
+trackball up / down zoom, **P** north up / adaptive north.
 
 **Racing** — **A / D** steer (each press turns for ~0.15 s; the T-Deck keyboard does not report key
 release), **I** more throttle, **K** less throttle / brake (5 steps, the car keeps the chosen one),
@@ -134,8 +230,9 @@ release), **I** more throttle, **K** less throttle / brake (5 steps, the car kee
 ## Flashing
 
 A ready image is in **[Releases](../../releases)**: a single file written **at address 0x0**
-(bootloader, partition table, firmware and map in one file). **Updating from the 2026-11-19 release:**
-write only the program file **at 0x10000** — settings, track and messages stay.
+(bootloader, partition table, firmware and map in one file). **Updating from the 2026-11-19 / 2026-11-20
+releases:** the flash layout changed (bigger program area, new map format), so write the **full image at
+0x0** once. Later updates: only the program file **at 0x10000** — settings, track, routes and messages stay.
 
 > **Note:** flashing erases the T-Deck memory (callsign, LoRa profiles, track, messages). Save your
 > configuration first: web panel → Administracja → Kopia zapasowa → Pobierz (backup download).
@@ -179,6 +276,10 @@ PC tests: [`test_pocsag/`](test_pocsag/) (POCSAG encoder / decoder) and [`test_v
   with the new modes.
 - There is one LoRa radio: while in POCSAG, Voice, Spectrum, Radio70, SSTV or the ISM decoder the APRS
   tracker is paused. The map and the WiFi / BT analyzers do not use the radio.
+- APRS 2 m reception uses the SX1262 below its specified range through the 433 MHz antenna path — it is an
+  experiment and hears only strong stations. Do not transmit on 2 m with this board.
+- Satellite passes need TLE data — downloaded over WiFi (home network or phone hotspot).
+- Turbo and file relay through an NPR modem need an experimental modem firmware that is not included.
 - The SX1262 has no OOK demodulator — the ISM decoder rebuilds pulses from signal strength, so it
   catches less than an SDR receiver with rtl_433.
 - Transmitting (APRS, POCSAG, Voice, Radio70, SSTV) only with an amateur radio licence and on
@@ -195,6 +296,10 @@ This project is a fork and stays under **GPL-3.0** (same as the original) — se
 - **PicoSSTV** — Jonathan P Dawson, SSTV receive DSP ([lib/sstv](lib/sstv/), MIT)
 - **ES7210** — Espressif driver ([lib/es7210](lib/es7210/), Espressif MIT)
 - Idea of voice transmission with the SX1262 — QOkka-DSP, SP8ESA
+- **Sgp4** — Hopperpop, satellite prediction ([lib/Sgp4](lib/Sgp4/), MIT)
+- **APRS symbols** — aprs.fi high-resolution symbol set by Heikki Hannikainen OH7LZB ([hessu/aprs-symbols](https://github.com/hessu/aprs-symbols))
+- **World map** for satellites — [Natural Earth](https://www.naturalearthdata.com/) 1:110m coastline (public domain)
+- **NPR protocol** — compatible with NPR-70 New Packet Radio by Guillaume F4HDK
 - Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL
 
 **Tools:** developed with [Claude Code](https://claude.com/claude-code) (Anthropic) — AI assistant used

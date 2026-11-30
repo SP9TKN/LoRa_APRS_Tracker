@@ -1,0 +1,1990 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T-Deck</title>
+<style>
+:root {
+  --bg: #0d1214; --panel: #151d20; --panel2: #1b2629; --line: #26363a; --txt: #e3eced; --dim: #8fa4a8;
+  --acc: #19a3a3; --acc2: #0f7d7d; --key: #e9f3f3; --keytxt: #0d1214; --ok: #3ccf6e; --bad: #e5534b; --warn: #e3b341;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--txt); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+header .name { font-weight: 650; letter-spacing: .3px; }
+header .scr, header .bat { color: var(--dim); font-size: 13px; }
+header .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px rgba(229,83,75,.18); }
+header .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(60,207,110,.18); }
+header .sp { flex: 1; }
+nav { display: flex; gap: 4px; }
+nav button { background: transparent; color: var(--dim); border: 0; padding: 8px 12px; border-radius: 8px; font: inherit; cursor: pointer; }
+nav button.act { background: var(--panel2); color: var(--txt); }
+main { padding: 16px; max-width: 1240px; margin: 0 auto; }
+.tab { display: none; } .tab.act { display: block; }
+.wrap { display: grid; grid-template-columns: minmax(300px, 660px) minmax(300px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 920px) { .wrap { grid-template-columns: 1fr; } }
+.screen { background: #000; border: 1px solid var(--line); border-bottom: 0; border-radius: 14px 14px 0 0; padding: 10px 10px 8px; }
+.screen canvas { width: 100%; height: auto; display: block; image-rendering: pixelated; image-rendering: crisp-edges; border-radius: 6px; cursor: crosshair; touch-action: none; }
+.bar { background: var(--panel); border: 1px solid var(--line); border-radius: 0 0 14px 14px; padding: 12px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stat { color: var(--warn); font-size: 13px; margin-top: 8px; }
+.stat:empty { display: none; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+.card h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+.act { display: inline-flex; align-items: center; gap: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px 5px 5px; min-height: 42px; }
+.act .lbl { color: var(--txt); white-space: nowrap; }
+.act.solo { cursor: pointer; }
+.act.solo:hover, .k:hover { border-color: var(--acc); }
+.k { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 7px; background: var(--key); color: var(--keytxt); font: 700 14px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; border: 1px solid transparent; box-shadow: 0 2px 0 #9fb3b5; cursor: pointer; user-select: none; }
+.k:active, .act.solo:active .k { transform: translateY(2px); box-shadow: none; }
+.k.wide { min-width: 64px; }
+.kg { display: inline-grid; gap: 3px; }
+.kg .k { min-width: 28px; padding: 0 6px; }
+.kg.two .k { height: 22px; font-size: 13px; box-shadow: 0 1px 0 #9fb3b5; }
+.pad { display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(3, 52px); gap: 6px; justify-content: center; }
+.pad .k { width: 52px; height: 52px; font-size: 18px; }
+.pad .c { border-radius: 50%; background: var(--acc); color: #fff; box-shadow: 0 2px 0 var(--acc2); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+.small { color: var(--dim); font-size: 12px; margin-top: 10px; }
+.kbd { display: grid; gap: 5px; }
+.kbd .r { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; }
+.kbd .r4 { display: grid; grid-template-columns: 1.4fr 1fr 4fr 1fr 1.4fr; gap: 5px; }
+.kk { position: relative; height: 48px; min-width: 0; background: #26353a; color: var(--txt); border: 1px solid #34494e; border-radius: 8px; font: 650 15px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; cursor: pointer; padding: 0 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; user-select: none; }
+.kk:hover { border-color: var(--acc); }
+.kk:active { transform: translateY(1px); }
+.kk .al { position: absolute; top: 3px; right: 4px; font-size: 10px; color: var(--warn); opacity: .85; }
+.kk .cap { font: 500 9px/1.1 system-ui, sans-serif; color: var(--acc); max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 4px; }
+.kk .cap:empty { display: none; }
+.kk.fn { background: #173a3c; border-color: var(--acc2); }
+.kk.on { background: var(--acc); color: #fff; }
+.kk.alton .ch { color: var(--warn); }
+.kk.sm { font-size: 11px; }
+iframe { width: 100%; height: calc(100vh - 120px); border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.demo { background: rgba(227,179,65,.12); border: 1px solid rgba(227,179,65,.4); color: var(--warn); padding: 8px 12px; border-radius: 10px; margin-bottom: 14px; font-size: 13px; }
+.demo select { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; margin-left: 6px; }
+.tip { position: fixed; z-index: 50; max-width: 330px; background: #f4fbfb; color: #0d1214; border-radius: 10px; padding: 8px 11px; font-size: 13px; line-height: 1.4; box-shadow: 0 8px 28px rgba(0,0,0,.5); pointer-events: none; }
+.tip[hidden] { display: none; }
+.tip b { font: 700 12px/1.6 ui-monospace, Consolas, monospace; background: #0d1214; color: #fff; border-radius: 5px; padding: 1px 6px; margin-right: 7px; }
+.tip i { display: block; font-style: normal; color: #4d6266; font-size: 12px; margin-top: 3px; }
+.tip::after { content: ""; position: absolute; left: var(--ax, 50%); width: 10px; height: 10px; background: #f4fbfb; transform: translateX(-50%) rotate(45deg); }
+.tip.up::after { bottom: -5px; } .tip.dn::after { top: -5px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 9px; padding: 8px 14px; font: inherit; cursor: pointer; text-decoration: none; }
+.btn:hover { border-color: var(--acc); }
+.btn.acc { background: var(--acc); border-color: var(--acc); color: #fff; }
+.btn.del { color: var(--bad); padding: 4px 10px; font-size: 13px; }
+.btn.sm { padding: 4px 10px; font-size: 13px; }
+.gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.gal figure { margin: 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.gal img { width: 100%; aspect-ratio: 5 / 4; object-fit: cover; display: block; background: #000; }
+.gal figcaption { padding: 6px 8px; font-size: 12px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gal figcaption b { color: var(--txt); font-weight: 600; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#upCv { width: 100%; max-width: 320px; display: block; margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; background: #222; }
+#upName { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font: inherit; }
+input[type=file] { color: var(--dim); }
+.modal { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.82); display: flex; align-items: center; justify-content: center; padding: 16px; cursor: zoom-out; }
+.modal[hidden] { display: none; }
+.modal figure { margin: 0; max-width: min(960px, 100%); }
+.modal img { width: 100%; height: auto; display: block; border-radius: 8px; }
+.modal figcaption { color: var(--dim); font-size: 13px; margin-top: 8px; text-align: center; }
+#sstvLive figure { cursor: zoom-in; }
+.wst { line-height: 1.7; }
+.wst b { color: var(--txt); }
+.wst .ok { color: var(--ok); } .wst .no { color: var(--warn); }
+.wrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.wrow:last-child { border-bottom: 0; }
+.wrow .nm { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wrow .tg { font-size: 12px; color: var(--dim); }
+.wform { display: grid; gap: 8px; }
+.wform input { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font: inherit; width: 100%; }
+.wpw { display: flex; gap: 6px; }
+.wsk { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.wsk:hover { background: var(--panel2); }
+.wsk .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsk .tg { font-size: 12px; color: var(--dim); }
+/* 23.11 (uzytkownik: "dla urzadzen mobilnych ekran u gory, a pod spodem klawiatura z lewej i po prawej emulator
+   trackballa - ladnie rozciagniete do szerokosci ekranu mobilnego") */
+@media (max-width: 920px) {
+  main { padding: 8px; }
+  header { padding: 6px 10px; gap: 8px; }
+  nav button { padding: 6px 9px; }
+  .ekr { grid-template-columns: minmax(0, 1fr) minmax(84px, 28%); gap: 8px;
+         grid-template-areas: "scr scr" "kbd ball" "bar bar" "sstv sstv" "help help"; }
+  .ekr .e-main, .ekr .e-side { display: contents; }
+  .ekr .screen { grid-area: scr; border-radius: 12px; border-bottom: 1px solid var(--line); padding: 6px; }
+  .ekr .screen canvas { width: min(100%, calc(62vh * 4 / 3)); margin: 0 auto; }
+  .ekr .bar { grid-area: bar; border-radius: 12px; padding: 8px; }
+  .ekr .e-help { grid-area: help; margin-top: 0; }
+  .ekr #sstvCard { grid-area: sstv; margin: 0; }
+  .ekr .e-kbd { grid-area: kbd; margin: 0; padding: 6px; }
+  .ekr .e-ball { grid-area: ball; margin: 0; padding: 6px; }
+  .ekr .e-kbd h3, .ekr .e-ball h3, .ekr .e-kbd .small { display: none; }
+  .kbd { gap: 4px; }
+  .kbd .r, .kbd .r4 { gap: 3px; }
+  .kk { height: 40px; font-size: 14px; border-radius: 6px; padding: 0; }
+  .kk.sm { font-size: 10px; }
+  .kk .cap { display: none; }
+  .kk .al { font-size: 8px; top: 1px; right: 2px; }
+  .ekr .pad { grid-template-columns: repeat(3, 1fr); grid-template-rows: none; gap: 4px; width: 100%; touch-action: none; }
+  .ekr .pad > span { aspect-ratio: 1; }
+  .ekr .pad .k { width: auto; height: auto; min-width: 0; padding: 0; font-size: 15px; }
+  .ekr .e-ball .row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+  .ekr .e-ball .act { min-height: 0; padding: 0; border: 0; background: none; gap: 0; }
+  .ekr .e-ball .act .lbl { display: none; }
+  .ekr .e-ball .act .k { width: 100%; height: 34px; min-width: 0; font-size: 13px; }
+  .ekr .e-ball .act:last-child { grid-column: 1 / -1; }
+  .act { min-height: 36px; }
+  .tab.act { background: none; border: 0; border-radius: 0; padding: 0; min-height: 0; }   /* zakladka nie jako "chip": cala szerokosc */
+}
+/* 29.11 Trasy i KML */
+.trow .tdot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.trow .tdot.z { background: #f28c28; } .trow .tdot.s { background: #adff29; }
+.trow .tg { white-space: nowrap; }
+#trList { max-height: 360px; overflow: auto; }
+.tvh { display: flex; align-items: flex-start; gap: 10px; }
+.card h3.tvti { text-transform: none; font-size: 19px; color: var(--txt); letter-spacing: 0; margin: 0 0 2px; }
+.tvs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 12px 0; }
+.tvt { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.tvt span { display: block; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .4px; }
+.tvt b { font-size: 16px; }
+.tvsrc { grid-column: 1 / -1; font-size: 12px; color: var(--dim); }
+.tvbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.tvbar select { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 13px; }
+.tvbar .sp { flex: 1; }
+.tvm { position: relative; }
+#tvMap { width: 100%; height: min(62vh, 620px); display: block; border-radius: 10px; border: 1px solid var(--line); touch-action: none; cursor: grab; background: #0e1517; }
+.tvinfo { position: absolute; top: 10px; right: 10px; width: 260px; max-width: 46%; background: rgba(13,18,20,.88); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; pointer-events: none; }
+.tvinfo div { display: flex; justify-content: space-between; gap: 10px; }
+.tvinfo span { color: var(--dim); } .tvinfo b { font-weight: 600; text-align: right; }
+.tvinfo .small { margin: 0; }
+.tvleg { position: absolute; left: 12px; bottom: 34px; display: flex; align-items: center; gap: 8px; font-size: 12px; background: rgba(13,18,20,.78); padding: 4px 8px; border-radius: 8px; }
+.tvleg:empty { display: none; }
+.tvleg i { width: 140px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, rgb(91,44,131), rgb(59,111,212), rgb(31,184,196), rgb(60,207,110), rgb(242,212,61), rgb(242,140,40), rgb(229,56,59)); }
+#tvChart { width: 100%; height: 170px; display: block; margin-top: 10px; border-radius: 10px; border: 1px solid var(--line); }
+.tvd { margin-top: 12px; } .tvd summary { cursor: pointer; color: var(--dim); }
+.tvtab { max-height: 380px; overflow: auto; margin: 8px 0; }
+.tvtab table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.tvtab th, .tvtab td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: right; white-space: nowrap; }
+.tvtab th { position: sticky; top: 0; background: var(--panel); color: var(--dim); }
+.tvtab tr.seg td { border-top: 2px solid var(--warn); }
+#tvWpt h4 { margin: 14px 0 6px; font-size: 13px; color: var(--dim); }
+@media (max-width: 920px) { .tvinfo { position: static; width: auto; max-width: none; margin-top: 8px; } #tvMap { height: 52vh; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <span class="name" id="name">T-Deck</span>
+  <span class="scr" id="scr">łączenie...</span>
+  <span class="sp"></span>
+  <span class="bat" id="bat"></span>
+  <nav><button class="act" data-tab="ekran">Ekran</button><button data-tab="pliki">Pliki</button><button data-tab="wifi">WiFi</button><button data-tab="konfig">Konfiguracja</button><a href="/npr" style="color:var(--txt);text-decoration:none;padding:8px 12px;border-radius:8px;background:var(--panel2)">NPR</a><a href="/modem" style="color:var(--txt);text-decoration:none;padding:8px 12px;border-radius:8px;background:var(--panel2)">STNC</a></nav>
+</header>
+<main>
+  <div class="demo" id="demo" hidden>Tryb pokazowy (strona otwarta z dysku, bez T-Decka). Przykład ekranu:
+    <select id="demoSel"></select></div>
+  <section class="tab act" id="tab-ekran">
+    <div class="wrap ekr">
+      <div class="e-main">
+        <div class="screen"><canvas id="cv" width="320" height="240" data-tip="ekran"></canvas></div>
+        <div class="bar"><div class="acts" id="acts"></div><div class="stat" id="stat"></div>
+          <div class="small" id="r70note" hidden>Radio odbiera (APRS 2m / Radio70 / SSTV): podgląd odświeża się co 1,5 s, żeby WiFi nie przerywało próbkowania.</div></div>
+        <div class="small e-help">Klawiatura komputera działa jak klawiatura T-Decka (strzałki = kulka, Enter, Esc, Backspace, spacja).
+          Klik na obrazie = dotyk, przeciągnięcie = przesunięcie palcem. Na telefonie: przesuń palcem po kulce = ruch kulki.</div>
+      </div>
+      <div class="e-side">
+        <div class="card" id="sstvCard" hidden><h3>SSTV - odebrane teraz</h3>
+          <div class="gal" id="sstvLive"></div>
+          <label class="small" style="display:block"><input type="checkbox" id="sstvAuto" checked> autozapis na komputerze (folder Pobrane) - także obrazy odebrane, gdy strona była zamknięta</label>
+        </div>
+        <div class="card e-ball"><h3>Kulka</h3>
+          <div class="pad">
+            <span></span><span class="k" data-a="j0" data-tip="j0">&#9650;</span><span></span>
+            <span class="k" data-a="j2" data-tip="j2">&#9664;</span><span class="k c" data-a="b1" data-tip="b1">&#9679;</span><span class="k" data-a="j3" data-tip="j3">&#9654;</span>
+            <span></span><span class="k" data-a="j1" data-tip="j1">&#9660;</span><span></span>
+          </div>
+          <div class="row">
+            <span class="act solo" data-a="b2" data-tip="b2"><span class="k">2&times;</span><span class="lbl">klik</span></span>
+            <span class="act solo" data-a="b3" data-tip="b3"><span class="k">3&times;</span><span class="lbl">klik</span></span>
+            <span class="act solo" data-a="b4" data-tip="b4"><span class="k wide">długo</span></span>
+          </div>
+        </div>
+        <div class="card e-kbd"><h3>Klawiatura T-Decka</h3><div class="kbd" id="kbd"></div>
+          <div class="small">Podświetlone klawisze mają skrót na tym ekranie (podpis pod literą). alt / sym = cyfry i znaki z klawiszy (żółte), aA = wielka litera.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="tab" id="tab-pliki">
+    <div class="card" id="trCard"><h3>Trasy i pliki KML</h3>
+      <div id="trList"></div>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn" id="trReload">Odśwież listę</button>
+        <label class="btn">Otwórz KML z komputera<input type="file" id="trOpen" accept=".kml,.kmz" hidden></label>
+        <label class="btn acc">Wyślij KML do T-Decka<input type="file" id="trUp" accept=".kml,.kmz" hidden></label>
+        <a class="btn" id="kmlGet" href="/slad.kml" download="slad_gps.kml">Cały ślad GPS (KML)</a>
+      </div>
+      <div class="small" id="trMsg"></div>
+      <div class="small">Pomarańczowa kropka = trasa zapisana w T-Decku (nagranie N, zapis Z albo wysłany plik KML), zielona = przejazd
+        z mojego śladu GPS. Na T-Decku: mapa → <b>R</b> (TRASY) → O odtwarzanie, V nawigacja. KML z komputera można obejrzeć bez wysyłania.</div>
+    </div>
+    <div class="card" id="tv" hidden>
+      <div class="tvh"><div><h3 class="tvti" id="tvTitle"></h3><div class="small" id="tvSub" style="margin:0"></div></div>
+        <span class="sp" style="flex:1"></span><button class="btn sm" id="tvClose">✕ Zamknij</button></div>
+      <div class="tvs" id="tvStats"></div>
+      <div class="tvbar">
+        <select id="tvColor" title="kolor trasy"><option value="s">kolor: prędkość</option><option value="a">kolor: wysokość</option><option value="c">jeden kolor</option></select>
+        <select id="tvBg" title="tło"><option value="d">mapa T-Decka ciemna</option><option value="l">mapa T-Decka jasna</option><option value="n">bez mapy</option></select>
+        <button class="btn sm" id="tvFit">Dopasuj</button>
+        <button class="btn sm" id="tvPlay">▶ Odtwórz</button>
+        <select id="tvMult" title="tempo odtwarzania"><option value="10">×10</option><option value="30" selected>×30</option><option value="100">×100</option><option value="300">×300</option></select>
+        <span class="sp"></span>
+        <select id="tvSize" title="rozmiar obrazu"><option value="1920x1080">1920×1080</option><option value="1080x1080">1080×1080 (kwadrat)</option><option value="1080x1920">1080×1920 (telefon)</option><option value="3840x2160">3840×2160 (4K)</option></select>
+        <button class="btn sm acc" id="tvSave">Zapisz obraz PNG</button>
+        <button class="btn sm" id="tvKml">Pobierz KML</button>
+        <button class="btn sm" id="tvUp" hidden>Wyślij do T-Decka</button>
+      </div>
+      <div class="tvm"><canvas id="tvMap"></canvas><div class="tvinfo" id="tvInfo"></div><div class="tvleg" id="tvLeg"></div></div>
+      <canvas id="tvChart"></canvas>
+      <details class="tvd"><summary>Wszystkie dane punktów (tabela)</summary><div class="tvtab" id="tvTable"></div><button class="btn sm" id="tvCsv">Pobierz CSV (wszystkie punkty)</button></details>
+      <div id="tvWpt"></div>
+    </div>
+    <div class="wrap">
+      <div>
+        <div class="card"><h3>SSTV - odebrane</h3>
+          <div class="gal" id="galRx"></div><div class="small" id="galRxInfo"></div>
+          <div class="row" style="justify-content:flex-start"><button class="btn" data-rl="rx">Odśwież</button></div>
+        </div>
+        <div class="card"><h3>SSTV - obrazy do nadania</h3>
+          <div class="gal" id="galTx"></div><div class="small" id="galTxInfo"></div>
+          <div class="row" style="justify-content:flex-start"><button class="btn" data-rl="tx">Odśwież</button></div>
+        </div>
+      </div>
+      <div>
+        <div class="card"><h3>Wyślij obraz do nadania</h3>
+          <input type="file" id="upFile" accept="image/*">
+          <canvas id="upCv" width="320" height="256"></canvas>
+          <div class="row" style="justify-content:flex-start">
+            <input id="upName" placeholder="nazwa (litery, cyfry)" maxlength="18">
+            <button class="btn acc" id="upGo">Wyślij do T-Decka</button>
+          </div>
+          <div class="small" id="upMsg">Zdjęcie zostanie przycięte do 320x256 (5:4) i wysłane jako JPG. Na T-Decku: SSTV, M = moje obrazy, A/D = wybór, ENTER = wybierz, SPACJA = nadaj.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="tab" id="tab-wifi">
+    <div class="wrap">
+      <div>
+        <div class="card"><h3>Połączenie</h3>
+          <div class="wst" id="wifiStan">wczytuję...</div>
+          <div class="row" style="justify-content:flex-start"><button class="btn acc" id="wPolacz">Połącz teraz</button><button class="btn" id="wOdsw">Odśwież</button></div>
+          <div class="small" id="wMsg"></div>
+        </div>
+        <div class="card"><h3>Zapisane sieci (max 8)</h3>
+          <div id="wLista"></div>
+          <div class="small">Ta sama lista co w Satelitach (N) i Analizatorze WiFi. T-Deck łączy się z najsilniejszą z nich: przy włączaniu strony i co 5 min, gdy żadnej nie ma w zasięgu.</div>
+        </div>
+      </div>
+      <div>
+        <div class="card"><h3>Dodaj sieć</h3>
+          <div class="wform">
+            <input id="wSsid" placeholder="nazwa sieci (SSID)" maxlength="32" autocomplete="off">
+            <div class="wpw"><input id="wPass" type="password" placeholder="hasło (puste = sieć otwarta)" maxlength="63" autocomplete="new-password"><button class="btn sm" id="wPokaz" type="button">pokaż</button></div>
+            <div class="row" style="justify-content:flex-start"><button class="btn acc" id="wZapisz">Zapisz</button><button class="btn" id="wSzukaj">Szukaj sieci w pobliżu</button></div>
+          </div>
+          <div id="wSkan"></div>
+          <div class="small">Hasło zostaje w T-Decku - strona go nigdy nie odczytuje ani nie pokazuje. Zapis bez restartu.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="tab" id="tab-konfig"><iframe id="konfig" title="Konfiguracja"></iframe></section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<div class="modal" id="modal" hidden><figure><img id="modalImg" alt=""><figcaption id="modalCap"></figcaption></figure></div>
+<script>
+'use strict';
+// 22.11 aplikacja WWW T-Decka (SP9TKN): podglad ekranu, przyciski z paska skrotow, kulka, klawiatura w ukladzie T-Decka,
+// dymki z opisem klawisza (pasek + ekran INFO modulu), dotyk, konfiguracja (stary panel w zakladce)
+const $ = (s) => document.querySelector(s);
+const cv = $('#cv'), cx = cv.getContext('2d');
+let ws = null, live = false, bar = 0;
+let hintLines = [], infoPages = [];
+let groups = [], desc = {};                 // grupy z paska / INFO, opis klawisza
+let shift = false, alt = false;
+
+// ---------- uklad klawiatury T-Decka (3 rzedy po 10 w kolumnach + dolny rzad)
+const KROWS = [['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+               ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'BS'],
+               ['ALT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', '$', 'ENT']];
+const ALTCH = { q: '#', w: '1', e: '2', r: '3', t: '(', y: ')', u: '_', i: '-', o: '+', p: '@', a: '*', s: '4', d: '5', f: '6',
+                g: '/', h: ':', j: ';', k: "'", l: '"', z: '7', x: '8', c: '9', v: '?', b: '!', n: ',', m: '.' };
+const POS = {};
+KROWS.forEach((row, r) => row.forEach((k, c) => { POS[k] = { r, c }; }));
+
+// ---------- skroty: zeton klawisza -> akcja
+// 22.11 audyt wszystkich paskow (117 tekstow z kodu): kulka / klik / Backspace jako klawisze, "/" i "+" = wspolny podpis,
+// "Z-/X+", "1-4", notatki bez klawisza do linii stanu, znaczenia par sprawdzone w kodzie modulow (RULES)
+const NAMED = { ENT: 13, ENTER: 13, SPACJA: 32, ESC: 27, DEL: 8 };
+const ARROW = { '^': 0, v: 1, '<': 2, '>': 3, '▲': 0, '▼': 1, '◀': 2, '▶': 3 };
+const ARROWCH = ['▲', '▼', '◀', '▶'];
+const CLICKS = { '2x': 2, '3x': 3 };
+const LABELWORDS = new Set(['SQL', 'NR', 'CTCSS', 'MHz', 'kHz', 'LoRa', 'APRS', 'GPS', 'PL', 'ISM', 'SSTV', 'WWW', 'ATT', 'UTC', 'MT', 'MC', 'TLE', 'DX', 'FM', 'AM', 'RX', 'TX', 'QTH', 'TERAZ', 'TYLKO']);
+const norm = (t) => t.replace(/[,;:.]+$/, '');
+function isKeyTok(t, strict) {
+  if (!t || LABELWORDS.has(t)) return false;
+  if (t === 'WASD' || t in NAMED || /^[A-Z][+-]?$/.test(t)) return true;
+  if (!strict && (t in ARROW || t in CLICKS || /^\d-\d$/.test(t))) return true;
+  const p = strict ? '([A-Z][+-]?|ENT|ENTER)' : '([A-Z][+-]?|[<>^v▲▼◀▶]|ENT|ENTER|DEL|ESC|SPACJA|2x|3x)';
+  return new RegExp('^' + p + '(\\/' + p + ')+$').test(t);
+}
+function keyAt(toks, j, strict) {          // "<" / ">" samotne tylko przed slowem ("> miernik"), nie "szary > 30 min"
+  const t = norm(toks[j]);
+  if (!isKeyTok(t, strict)) return false;
+  if (t === '<' || t === '>' || t === 'v') return /^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż/=(]/.test(toks[j + 1] || '');
+  return true;
+}
+function keysOf(t) {                       // klawisze, znaki +/- ("Z-/X+"), cyfry ("1-4")
+  if (t === 'WASD') return { tok: t, keys: ['W', 'A', 'S', 'D'], marks: [] };
+  const d = t.match(/^(\d)-(\d)$/);
+  if (d) {
+    const keys = [];
+    for (let i = +d[1]; i <= +d[2]; i++) keys.push(String(i));
+    return { tok: t, keys, marks: [] };
+  }
+  const keys = [], marks = [];
+  for (const p of t.split('/')) {
+    const m = p.match(/^([A-Z])([+-])$/);
+    keys.push(m ? m[1] : p);
+    marks.push(m ? (m[2] === '+' ? '+' : '−') : '');
+  }
+  return { tok: keys.join('/'), keys, marks: marks.some(Boolean) ? marks : [] };
+}
+function action(k) {                        // 'k13' klawisz, 'j0'..'j3' kulka, 'b2'/'b3' kliki kulki
+  if (k in NAMED) return 'k' + NAMED[k];
+  if (k in ARROW) return 'j' + ARROW[k];
+  if (k in CLICKS) return 'b' + CLICKS[k];
+  if (/^[A-Z]$/.test(k)) return 'k' + k.toLowerCase().charCodeAt(0);
+  if (/^\d$/.test(k)) return 'k' + k.charCodeAt(0);
+  return null;
+}
+function prep(line) {                       // slowne opisy kulki / klikniec / Backspace -> zetony
+  return line.replace(/kulka\s*\/\s*WASD|WASD\s*\/\s*kulka/gi, 'WASD')
+    .replace(/kulka w lewo/gi, '◀').replace(/kulka w prawo/gi, '▶')
+    .replace(/kulka w (gore|górę)/gi, '▲').replace(/kulka w (dol|dół)/gi, '▼')
+    .replace(/\bkulka wybor\b/gi, '▲/▼ wybor')
+    .replace(/\b([23])x klik\b/gi, '$1x')
+    .replace(/\b(BACKSPACE|Backspace)\b/g, 'DEL');
+}
+function parseToks(toks, strict) {
+  const out = [];
+  for (let j = 0; j < toks.length; j++) {
+    const raw = toks[j];
+    if (!raw) continue;
+    const open = out.length ? (out[out.length - 1].label.split('(').length - out[out.length - 1].label.split(')').length) : 0;
+    if (open <= 0 && keyAt(toks, j, strict)) {     // w nawiasie to opis, nie skrot ("(czekam na graczy D ...)")
+      const ko = keysOf(norm(raw));
+      out.push({ tok: ko.tok, keys: ko.keys, marks: ko.marks, label: '', join: false });
+    } else if (out.length) {
+      const g = out[out.length - 1];
+      g.label += (g.label ? ' ' : '') + raw;
+    } else out.push({ tok: '', keys: [], marks: [], label: raw });
+  }
+  for (const g of out) {
+    if (g.keys.length && (g.label === '/' || g.label === '+')) { g.join = true; g.label = ''; }   // "Q / ENTER = lista"
+    g.label = g.label.replace(/^[=/-]\s*/, '').replace(/[,;]$/, '').trim();
+  }
+  for (let i = out.length - 2; i >= 0; i--) if (out[i].join && out[i + 1].keys.length) out[i].label = out[i + 1].label;
+  return out;
+}
+function parseFooter(line) {                // pasek: fragmenty (2+ spacje); tekst przed pierwszym klawiszem = notatka
+  const groups = [], notes = [];
+  for (const seg of prep(line).split(/\s{2,}/)) {
+    const toks = seg.trim().split(/\s+/).filter(Boolean);
+    let i = 0;
+    while (i < toks.length && !keyAt(toks, i, false)) i++;
+    if (i) notes.push(toks.slice(0, i).join(' '));
+    groups.push(...parseToks(toks.slice(i), false));
+  }
+  return { groups, notes };
+}
+function splitAlt(label, n, i) {           // "poprzednia/nastepna stacja", "poprzednia / nastepna stacja" -> wariant i
+  if (n < 2 || !label) return label;
+  const w = label.split(' ');
+  for (let j = 0; j < w.length; j++) {
+    if (n === 2 && w[j] === '/' && j > 0 && j + 1 < w.length) {
+      const r = w.slice();
+      r.splice(j - 1, 3, i ? w[j + 1] : w[j - 1]);
+      return r.join(' ');
+    }
+    const p = w[j].split('/');
+    if (p.length === n && p.every((x) => x && !isKeyTok(norm(x), true))) { w[j] = p[i]; return w.join(' '); }
+  }
+  return label;
+}
+function parseInfo(pages) {                 // opisy klawiszy z linii INFO z co najmniej 2 klawiszami
+  const d = {}, list = [];
+  for (const [, lines] of pages) {
+    for (let i = 0; i < lines.length; i++) {
+      if (/^NOWE:?$/.test(lines[i].trim())) break;           // dalej opisy innych modulow
+      let text = lines[i];
+      const nk = text.trim().split(/\s+/).map(norm).filter((t) => isKeyTok(t, true)).reduce((s, t) => s + keysOf(t).keys.length, 0);
+      if (nk < 2) continue;
+      while (i + 1 < lines.length && /^\s/.test(lines[i + 1]) && !/^NOWE/.test(lines[i + 1].trim()) &&
+             !isKeyTok(norm(lines[i + 1].trim().split(/\s+/)[0]), true)) text += ' ' + lines[++i].trim();
+      for (const g of parseToks(text.trim().split(/\s+/), true)) {
+        if (!g.keys.length || !g.label) continue;
+        list.push(g);
+        g.label = g.label.replace(/\.$/, '');               // INFO to zdania - bez kropki na koncu
+        g.keys.forEach((k, j) => { const a = action(k); if (a && !d[a]) d[a] = { d: splitAlt(g.label, g.keys.length, j), grp: g }; });
+      }
+    }
+  }
+  return { d, list };
+}
+
+// ---------- opisy i przyciski
+const PL = { czysc: 'czyść', wroc: 'wróć', zrodlo: 'źródło', wyjscie: 'wyjście', glosnik: 'głośnik', przesun: 'przesuń',
+  szczegoly: 'szczegóły', wybor: 'wybór', przewin: 'przewiń', cala: 'cała', caly: 'cały', wiadomosc: 'wiadomość',
+  nastepna: 'następna', nastepny: 'następny', powrot: 'powrót', usun: 'usuń', polacz: 'połącz', dzwiek: 'dźwięk',
+  wezel: 'węzeł', wezly: 'węzły', pomin: 'pomiń', siec: 'sieć', zmien: 'zmień', wyslij: 'wyślij', odtworz: 'odtwórz',
+  prog: 'próg', rozlacz: 'rozłącz', powtorz: 'powtórz', wyjdz: 'wyjdź', dzien: 'dzień', czest: 'częst.', strona: 'strona',
+  przelotu: 'przelotu', zatwierdz: 'zatwierdź', dolacz: 'dołącz', przemiataj: 'przemiataj', czestotliwosc: 'częstotliwość',
+  czestotliwosci: 'częstotliwości', ponow: 'ponów', wysylanie: 'wysyłanie', swoja: 'swoja', nagraj: 'nagraj', wezla: 'węzła',
+  nakladka: 'nakładką', odpowiedz: 'odpowiedz', galeria: 'galeria', kanaly: 'kanały', urzadzen: 'urządzeń', poprzedni: 'poprzedni',
+  pakiet: 'pakiet', lista: 'lista', anuluj: 'anuluj', 'zapisz': 'zapisz', ulubionych: 'ulubionych', wszystkie: 'wszystkie',
+  skanuj: 'skanuj', ponownie: 'ponownie', moje: 'moje', obraz: 'obraz', tryb: 'tryb', szczyt: 'szczyt', sonda: 'sonda',
+  kanal: 'kanał', przerwij: 'przerwij', nadawanie: 'nadawanie', nadawaj: 'nadawaj', lokalizatory: 'lokalizatory' };
+const ABBR = { wod: 'wodospad', szcz: 'szczyty', miern: 'miernik', 'szczeg.': 'szczegóły', szer: 'szerokość kanału',
+  szerokosc: 'szerokość kanału', 'gl.': 'głośność', mic: 'czułość mikrofonu', NR: 'redukcja szumów (NR)', ust: 'ustawienia',
+  odp: 'odpowiedz', 'czest.': 'częstotliwość', czest: 'częstotliwość', sort: 'sortowanie', sortuj: 'sortowanie',
+  'kontr.': 'kontrast', 'ulub.': 'ulubione', 'modul.': 'modulacja', 'txt/cyf': 'tekst / cyfry', 'dostr.': 'dostrojenie',
+  ja: 'środek na mnie (moja pozycja)', '0': 'zeruj dostrojenie (0 Hz)', '0dB': 'tu 0 dB - pomiar względny', max: 'zatrzymaj szczyty (max)',
+  'od-do': 'zakres od-do', 'MT/MC': 'tylko Meshtastic / tylko MeshCore', krok: 'krok strojenia', pamieci: 'pamięci kanałów',
+  znak: 'znak odbiorcy', graj: 'odtwórz zaznaczoną', trasa: 'trasa (bezpośrednio / digi)', MHz: 'wpisz częstotliwość (MHz)' };
+function plWords(t) {                        // polskie znaki na stronie
+  return (t || '').replace(/[A-Za-z]+/g, (w) => (PL[w] || PL[w.toLowerCase()] ? (PL[w] || PL[w.toLowerCase()]) : w));
+}
+function expand(t) {                         // dymek: skrot z paska -> pelne slowo
+  if (!t) return t;
+  if (ABBR[t] !== undefined) return ABBR[t];
+  return plWords(t.split(' ').map((w) => (ABBR[w] !== undefined && w.length > 1 && t.split(' ').length > 1 ? ABBR[w] : w)).join(' '));
+}
+function alt2(label, i, dir) {             // wariant "a / b" z podpisu albo "podpis - kierunek"
+  const s = splitAlt(label, 2, i);
+  if (s !== label) return s;
+  return label ? label + ' – ' + dir : dir;
+}
+// grupy klawiszy z paska: [zeton, wzorzec podpisu (null = kazdy), opisy, znaki] - sprawdzone w kodzie modulow 22.11
+const RULES = [
+  ['A/D', /SQL/i, ['SQL wyżej (np. -120 → -119)', 'SQL niżej (np. -120 → -121)'], ['+', '−']],
+  ['A/D', /satelit/i, ['poprzedni satelita', 'następny satelita'], ['−', '+']],               // uzytkownik: SATELITA- / +
+  ['A/D', /przelot/i, ['poprzedni przelot', 'następny przelot'], ['−', '+']],
+  ['A/D', /wyb[oó]r/i, ['poprzedni obraz', 'następny obraz'], ['◀', '▶']],                // SSTV galerie (23.11: A/D zamiast W/S)
+  ['H/J', /gl/i, ['głośnik ciszej', 'głośnik głośniej'], ['−', '+']],
+  ['H/J', /kontr/i, ['kontrast mapy słabiej (co 5%)', 'kontrast mapy mocniej (co 5%)'], ['−', '+']],
+  ['E/R', /mic/i, ['mikrofon ciszej', 'mikrofon głośniej'], ['−', '+']],
+  ['E/R', /prog/i, ['próg niżej = czulej', 'próg wyżej = mniej fałszywych'], ['−', '+']],      // ISM
+  ['O/P', /moc/i, ['moc nadawania -1 dB', 'moc nadawania +1 dB'], ['−', '+']],
+  ['Z/X', /zoom/i, ['oddal', 'przybliż'], ['−', '+']],
+  ['J/K', /ATT/i, ['tłumik ATT mniej', 'tłumik ATT więcej'], ['−', '+']],                      // WIDMO miernik
+  ['J/K', /dostr/i, ['dostrój -500 Hz', 'dostrój +500 Hz'], ['−', '+']],                       // WIDMO sonda / lis
+  ['Y/U/J/K', /skala/i, ['skala: wykres niżej (podłoga +5 dB)', 'skala: wykres wyżej (podłoga -5 dB)',
+                         'skala: wykres mniejszy (zakres +10 dB)', 'skala: wykres większy (zakres -10 dB)'], ['−', '+', '−', '+']],
+  ['L/Y', /lis/i, ['następny zapisany lis', 'zapisz tę częstotliwość jako lisa (3 pamięci)'], []],
+  ['C/V', /CTCSS/i, ['CTCSS następny', 'CTCSS poprzedni'], ['+', '−']],                       // Radio70 (kod: C +1, V -1)
+  ['F/C', /czest/i, ['następna częstotliwość z listy', 'wpisz własną częstotliwość'], []],     // APRS 2m
+  ['N/B', /preset/i, ['następny preset Meshtastic', 'następny preset MeshCore'], ['MT', 'MC']],  // MESH
+  ['V/L/P/T', null, ['następny widok', 'lista stacji', 'pakiety', 'wiadomości'], []],           // APRS 2m
+  ['V/L/T/P/A', null, ['następny widok', 'lista węzłów', 'wiadomości', 'pakiety', 'presety'], []], // MESH
+  ['W/S', /kanal/i, ['kanał w górę', 'kanał w dół'], ['▲', '▼']],
+  ['W/S', /przelot/i, ['poprzedni przelot (w górę)', 'następny przelot (w dół)'], ['▲', '▼']],  // Satelity
+  ['W/S', /znacz/i, ['znacznik w górę (wyższa częstotliwość)', 'znacznik w dół (niższa)'], ['▲', '▼']],   // WIDMO
+  ['W/S', null, [(l) => alt2(l, 0, 'w górę'), (l) => alt2(l, 1, 'w dół')], ['▲', '▼']],
+  ['^/v', /strojenie/i, ['częstotliwość w górę (o krok)', 'częstotliwość w dół (o krok)'], ['▲', '▼']],
+  ['^/v', /kanal/i, ['kanał w górę', 'kanał w dół'], ['▲', '▼']],
+  ['^/v', null, [(l) => alt2(l, 0, 'w górę'), (l) => alt2(l, 1, 'w dół')], ['▲', '▼']],
+  ['▲/▼', null, [(l) => alt2(l, 0, 'w górę'), (l) => alt2(l, 1, 'w dół')], ['▲', '▼']],
+  ['B/N', null, [(l) => alt2(l, 0, 'poprzedni'), (l) => alt2(l, 1, 'następny')], ['◀', '▶']],
+  ['WASD', null, [(l) => (l ? l + ' ' : '') + 'w górę', (l) => (l ? l + ' ' : '') + 'w lewo', (l) => (l ? l + ' ' : '') + 'w dół',
+                  (l) => (l ? l + ' ' : '') + 'w prawo'], ['▲', '◀', '▼', '▶']],
+  ['1-4', /strona/i, ['strona 1: węzeł (informacje)', 'strona 2: historia', 'strona 3: pakiety', 'strona 4: wiadomości'], []],   // MESH
+];
+function ruleOf(g) {
+  for (const r of RULES) if (r[0] === g.tok && (!r[1] || r[1].test(g.label || ''))) return r;
+  return null;
+}
+function ruleFor(g, k) {                    // [opis, znak] klawisza k w grupie g albo null
+  const r = ruleOf(g), i = g.keys.indexOf(k);
+  if (!r || i < 0 || i >= r[2].length) return null;
+  const d = typeof r[2][i] === 'function' ? r[2][i](g.label || '') : r[2][i];
+  return [d, (r[3] && r[3][i]) || (g.marks && g.marks[i]) || ''];
+}
+const DEF = { k13: 'zatwierdź / wybierz', k32: 'spacja', k8: 'kasuj (Backspace)', k27: 'Esc', k113: 'wstecz',
+              j0: 'kulka w górę', j1: 'kulka w dół', j2: 'kulka w lewo (zwykle wstecz)', j3: 'kulka w prawo (zwykle dalej / wybierz)',
+              b1: 'klik kulki', b2: 'podwójny klik kulki', b3: 'potrójny klik kulki - menu KONFIG (wyłącz tracker / strona WWW)',
+              b4: 'długie wciśnięcie kulki', ekran: 'klik = dotknięcie ekranu, przeciągnięcie = przesunięcie palcem' };
+const EMPTY = { I: 'info', Q: 'wstecz', ENTER: 'zatwierdź', ENT: 'zatwierdź', SPACJA: 'spacja', DEL: 'kasuj', ESC: 'anuluj' };
+function emptyLabel(g, infd) {              // pasek bez podpisu: opis z INFO albo zwykle znaczenie
+  if (g.keys.length === 1) {
+    const a = action(g.keys[0]);
+    return (a && infd[a] && infd[a].d) || EMPTY[g.keys[0]] || '';
+  }
+  if (g.tok === 'W/S' || g.tok === '^/v' || g.tok === '▲/▼') return 'w górę / w dół';
+  if (g.tok === 'V/L/P/T' || g.tok === 'V/L/T/P/A') return 'widok';
+  return '';
+}
+function rebuild() {
+  const foot = [], stat = [];
+  for (const l of hintLines) {
+    const r = parseFooter(l);
+    foot.push(...r.groups.filter((g) => g.keys.length));
+    stat.push(...r.notes);
+  }
+  const inf = parseInfo(infoPages);
+  for (const g of foot) g.disp = g.label || emptyLabel(g, inf.d);   // podpis na przycisku; reguly patrza na g.label z paska
+  groups = foot.length ? foot : (hintLines.some((l) => l.trim()) ? [] : inf.list);   // tylko ekran bez paska (glowny)
+  desc = {};
+  for (const g of foot) g.keys.forEach((k) => { const a = action(k); if (a && !desc[a]) desc[a] = { foot: g }; });
+  for (const a in inf.d) (desc[a] = desc[a] || {}).info = inf.d[a];
+  $('#stat').textContent = plWords(stat.join('   '));
+  drawGroups();
+  captions();
+}
+function keyName(a) {
+  if (a[0] === 'j') return ARROWCH[+a[1]];
+  if (a[0] === 'b') return a[1] + '× klik';
+  const c = +a.slice(1);
+  return c === 13 ? 'ENTER' : c === 32 ? 'SPACJA' : c === 8 ? '⌫' : c === 27 ? 'ESC' : c === 4 ? 'Shift+$' : String.fromCharCode(c).toUpperCase();
+}
+function tipFor(a) {                         // [tytul, opis, dopisek]
+  const e = desc[a] || {};
+  if (a in DEF && a[0] === 'b' && !e.foot) return [null, DEF[a], ''];
+  const name = keyName(a);
+  const f = e.foot, inf = e.info;
+  let main = '', sub = '';
+  const pr = f && f.keys.length >= 2 ? ruleFor(f, f.keys.find((k) => action(k) === a)) : null;
+  if (pr && pr[0]) return [name, plWords(pr[0]), 'na pasku: ' + f.tok + (f.label ? ' ' + plWords(f.label) : '')];
+  if (f) {
+    main = f.keys.length > 1 ? expand(f.disp || f.label || '') + ' (' + f.tok + ')' : expand(f.disp || f.label);
+    const fl = norm(f.label || '').toLowerCase(), id = inf && inf.d ? inf.d.toLowerCase() : '';
+    if (id && fl && id.startsWith(fl) && id.length > fl.length && f.keys.length === 1) main = plWords(inf.d);
+    else if (id && main && norm(id) !== fl) sub = 'INFO modułu: ' + plWords(inf.d);
+    if (!f.label && inf) main = plWords(inf.d);
+  } else if (inf) {
+    main = inf.d;
+    sub = 'z INFO modułu (tego klawisza nie ma na pasku tego ekranu)';
+  }
+  if (!main && a[0] !== 'k') main = DEF[a] || '';
+  if (!main && f) main = 'skrót tego ekranu - opis w INFO (klawisz I)';
+  if (!main) {
+    if (a in DEF) main = DEF[a];
+    else { const c = +a.slice(1); main = 'na tym ekranie bez skrótu - wpisuje znak „' + String.fromCharCode(c) + '” (pisanie tekstu)'; }
+  }
+  if (a[0] === 'j' && main !== DEF[a]) sub = (sub ? sub + ' · ' : '') + DEF[a];
+  if (a[0] === 'b' && main !== DEF[a]) sub = (sub ? sub + ' · ' : '') + DEF[a];
+  return [name, main, sub];
+}
+function badge(k) {
+  const s = document.createElement('span');
+  const a = action(k);
+  const txt = k in ARROW ? ARROWCH[ARROW[k]] : k in CLICKS ? k[0] + '×' : k === 'DEL' ? '⌫' : k;
+  s.className = 'k' + (txt.length > 2 ? ' wide' : '');
+  s.textContent = txt;
+  if (a) { s.dataset.a = a; s.dataset.tip = a; }
+  return s;
+}
+function groupEl(keys) {                    // grupa klawiszy ulozona jak na klawiaturze T-Decka (W nad S, WASD jak T)
+  const ps = keys.map((k) => POS[k.toLowerCase()]);
+  const box = document.createElement('span');
+  box.className = 'kg';
+  const tok = keys.join('/');
+  if (tok === '^/v' || tok === '▲/▼') {
+    box.classList.add('two');
+    keys.forEach((k, i) => { const b = badge(k); b.style.gridRow = i + 1; box.appendChild(b); });
+    return box;
+  }
+  if (ps.every(Boolean)) {
+    const r0 = Math.min(...ps.map((p) => p.r)), r1 = Math.max(...ps.map((p) => p.r));
+    const c0 = Math.min(...ps.map((p) => p.c)), c1 = Math.max(...ps.map((p) => p.c));
+    if (r1 - r0 <= 1 && c1 - c0 <= 3) {
+      if (r1 > r0) box.classList.add('two');
+      keys.forEach((k, i) => { const b = badge(k); b.style.gridRow = ps[i].r - r0 + 1; b.style.gridColumn = ps[i].c - c0 + 1; box.appendChild(b); });
+      return box;
+    }
+  }
+  keys.forEach((k, i) => { const b = badge(k); b.style.gridRow = 1; b.style.gridColumn = i + 1; box.appendChild(b); });
+  return box;
+}
+function drawGroups() {
+  const box = $('#acts');
+  box.textContent = '';
+  for (const g of groups) {
+    if (!g.keys.length) continue;
+    const el = document.createElement('span');
+    el.className = 'act';
+    if (g.keys.length === 1) {
+      el.classList.add('solo');
+      el.appendChild(badge(g.keys[0]));
+      const a = action(g.keys[0]);
+      if (a) { el.dataset.a = a; el.dataset.tip = a; }
+    } else {
+      el.appendChild(groupEl(g.keys));
+    }
+    const lab = g.disp || g.label;
+    if (lab) { const l = document.createElement('span'); l.className = 'lbl'; l.textContent = plWords(lab); el.appendChild(l); }
+    box.appendChild(el);
+  }
+  if (!box.children.length) box.innerHTML = '<span class="small" style="margin:0">Ten ekran nie ma skrótów - użyj kulki i klawiatury.</span>';
+}
+
+// ---------- klawiatura ekranowa
+function kk(id, ch, extra) {
+  const b = document.createElement('span');
+  b.className = 'kk' + (extra || '');
+  b.dataset.key = id;
+  b.innerHTML = '<span class="ch"></span><span class="cap"></span>';
+  b.firstChild.textContent = ch;
+  if (ALTCH[id]) { const s = document.createElement('span'); s.className = 'al'; s.textContent = ALTCH[id]; b.appendChild(s); }
+  return b;
+}
+function buildKbd() {
+  const box = $('#kbd');
+  for (const row of KROWS) {
+    const r = document.createElement('div');
+    r.className = 'r';
+    for (const k of row) {
+      if (k === 'BS') r.appendChild(kk('BS', '⌫'));
+      else if (k === 'ENT') r.appendChild(kk('ENT', '↵'));
+      else if (k === 'ALT') r.appendChild(kk('ALT', 'alt', ' sm'));
+      else r.appendChild(kk(k, k.toUpperCase()));
+    }
+    box.appendChild(r);
+  }
+  const r4 = document.createElement('div');
+  r4.className = 'r4';
+  r4.append(kk('SHIFT', 'aA', ' sm'), kk('0', '0'), kk('SPACE', 'spacja', ' sm'), kk('SYM', 'sym', ' sm'), kk('SHIFT', 'aA', ' sm'));
+  box.appendChild(r4);
+  box.querySelectorAll('.kk').forEach((b) => { b.dataset.tip = 'kb:' + b.dataset.key; });
+}
+function kbAction(id) {                     // akcja klawisza ekranowego wg warstwy (aA / alt)
+  if (id === 'BS') return 'k8';
+  if (id === 'ENT') return 'k13';
+  if (id === 'SPACE') return 'k32';
+  if (id === '0') return 'k48';
+  if (id === '$') return shift ? 'k4' : 'k36';         // T-Deck: Shift + $ = kod 4 (znak "=")
+  if (id.length !== 1) return null;
+  if (alt && ALTCH[id]) return 'k' + ALTCH[id].charCodeAt(0);
+  return 'k' + (shift ? id.toUpperCase() : id).charCodeAt(0);
+}
+function captions() {
+  document.querySelectorAll('#kbd .kk').forEach((b) => {
+    const id = b.dataset.key;
+    const a = id.length === 1 ? 'k' + id.charCodeAt(0) : id === 'ENT' ? 'k13' : id === 'BS' ? 'k8' : id === 'SPACE' ? 'k32' : null;
+    const e = a && desc[a];
+    let cap = e ? (e.foot && (e.foot.label || e.foot.disp)) || (!e.foot && e.info && e.info.d) || '' : '';
+    const pr = e && e.foot && e.foot.keys.length >= 2 ? ruleFor(e.foot, id.toUpperCase()) : null;
+    if (pr) cap = pr[1] ? (e.foot.label ? e.foot.label + ' ' : '') + pr[1] : pr[0];
+    b.querySelector('.cap').textContent = plWords(cap);
+    b.classList.toggle('fn', !!e);
+    b.classList.toggle('on', (id === 'SHIFT' && shift) || ((id === 'ALT' || id === 'SYM') && alt));
+    b.classList.toggle('alton', alt && !!ALTCH[id]);
+    const ch = b.querySelector('.ch');
+    if (id.length === 1 && id !== '0' && id !== '$') ch.textContent = alt && ALTCH[id] ? ALTCH[id] : id.toUpperCase();
+  });
+}
+
+// ---------- dymek z opisem
+const tip = $('#tip');
+function showTip(el) {
+  const t = el.dataset.tip;
+  let name = null, main = '', sub = '';
+  if (t.startsWith('kb:')) {
+    const id = t.slice(3);
+    if (id === 'SHIFT') { name = 'aA'; main = 'wielka litera dla następnego klawisza (T-Deck: Shift)'; }
+    else if (id === 'ALT' || id === 'SYM') { name = id.toLowerCase(); main = 'warstwa znaków: następny klawisz da cyfrę / znak z żółtego napisu (jak alt na T-Decku)'; }
+    else {
+      const a = kbAction(id);
+      const plain = id.length === 1 ? 'k' + id.charCodeAt(0) : a;
+      [name, main, sub] = tipFor(alt || shift ? a : plain);
+      if (id === '$') sub = 'z aA (Shift) = znak „=” (komendy APRS)';
+      if (id === '0') sub = 'klawisz z mikrofonem';
+      if (alt && ALTCH[id]) { name = ALTCH[id]; main = 'znak „' + ALTCH[id] + '” (alt + ' + id.toUpperCase() + ')'; sub = ''; }
+    }
+  } else if (t === 'ekran') { main = DEF.ekran; }
+  else { [name, main, sub] = tipFor(t); }
+  tip.textContent = '';
+  if (name) { const b = document.createElement('b'); b.textContent = name; tip.appendChild(b); }
+  tip.appendChild(document.createTextNode(main));
+  if (sub) { const i = document.createElement('i'); i.textContent = sub; tip.appendChild(i); }
+  tip.hidden = false;
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  const cx0 = el === cv ? r.left + r.width / 2 : r.left + r.width / 2;
+  let left = Math.max(8, Math.min(window.innerWidth - w - 8, cx0 - w / 2));
+  let top = r.top - h - 10, up = true;
+  if (el === cv) { top = r.bottom - h - 14; }
+  else if (top < 8) { top = r.bottom + 10; up = false; }
+  tip.className = 'tip ' + (el === cv ? '' : up ? 'up' : 'dn');
+  tip.style.setProperty('--ax', Math.max(12, Math.min(w - 12, cx0 - left)) + 'px');
+  tip.style.left = left + 'px';
+  tip.style.top = top + 'px';
+}
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;    // 23.11: telefon - bez dymkow (zaslanialy klawiature)
+  const el = e.target.closest('[data-tip]');
+  if (el) showTip(el); else tip.hidden = true;
+});
+document.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') tip.hidden = true; }, true);
+document.addEventListener('scroll', () => { tip.hidden = true; }, true);
+
+// ---------- wysylanie zdarzen
+function send(o) {
+  if (live && ws && ws.readyState === 1) ws.send(JSON.stringify(o));
+  else demoEvent(o);
+}
+function doAction(a) {
+  if (!a) return;
+  if (a[0] === 'k') send({ t: 'k', k: +a.slice(1) });
+  else if (a[0] === 'j') send({ t: 'j', d: +a.slice(1) });
+  else if (a[0] === 'b') send({ t: 'b', n: +a.slice(1) });
+}
+// 23.11: emulator kulki na telefonie - przesuniecie palcem po polu kulki = ruch kulki co 22 px (jak prawdziwa kulka);
+// po przesunieciu stukniecie sie nie liczy (bez przypadkowego klikniecia)
+const padEl = document.querySelector('.pad');
+let padSw = null, padSwiped = false;
+padEl.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return;
+  padSw = { x: e.clientX, y: e.clientY };
+  padSwiped = false;
+});
+padEl.addEventListener('pointermove', (e) => {
+  if (!padSw) return;
+  const dx = e.clientX - padSw.x, dy = e.clientY - padSw.y;
+  if (Math.abs(dx) < 22 && Math.abs(dy) < 22) return;
+  send({ t: 'j', d: Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 3 : 2) : (dy > 0 ? 1 : 0) });
+  padSwiped = true;
+  padSw = { x: e.clientX, y: e.clientY };
+});
+padEl.addEventListener('pointerup', () => { padSw = null; });
+padEl.addEventListener('pointercancel', () => { padSw = null; });
+document.addEventListener('click', (e) => {
+  if (padSwiped && e.target.closest('.pad')) { padSwiped = false; return; }
+  const kb = e.target.closest('#kbd .kk');
+  if (kb) {
+    const id = kb.dataset.key;
+    if (id === 'SHIFT') shift = !shift;
+    else if (id === 'ALT' || id === 'SYM') alt = !alt;
+    else { doAction(kbAction(id)); shift = false; alt = false; }
+    captions();
+    if (!tip.hidden) showTip(kb);
+    return;
+  }
+  const t = e.target.closest('[data-a]');
+  if (t) doAction(t.dataset.a);
+});
+const KEYMAP = { Enter: 'k13', Escape: 'k27', Backspace: 'k8', ArrowUp: 'j0', ArrowDown: 'j1', ArrowLeft: 'j2', ArrowRight: 'j3', ' ': 'k32' };
+document.addEventListener('keydown', (e) => {
+  if (!$('#tab-ekran').classList.contains('act') || e.ctrlKey || e.altKey || e.metaKey) return;
+  let a = KEYMAP[e.key];
+  if (!a && e.key.length === 1 && e.key.charCodeAt(0) < 128) a = 'k' + e.key.charCodeAt(0);
+  if (!a) return;
+  e.preventDefault();
+  doAction(a);
+});
+function pos(e) {                           // wspolrzedne ekranu T-Decka (320 x wysokosc podgladu)
+  const r = cv.getBoundingClientRect();
+  return { x: Math.max(0, Math.min(319, Math.round((e.clientX - r.left) * 320 / r.width))),
+           y: Math.max(0, Math.min(cv.height - 1, Math.round((e.clientY - r.top) * cv.height / r.height))) };
+}
+let down = false, lastMove = 0;
+cv.addEventListener('pointerdown', (e) => { down = true; cv.setPointerCapture(e.pointerId); tip.hidden = true; send({ t: 'tp', e: 0, ...pos(e) }); });
+cv.addEventListener('pointermove', (e) => { if (!down || performance.now() - lastMove < 40) return; lastMove = performance.now(); send({ t: 'tp', e: 1, ...pos(e) }); });
+cv.addEventListener('pointerup', (e) => { if (!down) return; down = false; send({ t: 'tp', e: 2, ...pos(e) }); });
+
+// ---------- obraz: [1][x][y][w][h] (u16 LE) [kod 0 = surowe RGB565 BE, 1 = RLE] [dane]
+const img = cx.createImageData(320, 240);
+const C5 = Uint8Array.from({ length: 32 }, (_, i) => Math.round(i * 255 / 31));
+const C6 = Uint8Array.from({ length: 64 }, (_, i) => Math.round(i * 255 / 63));
+function drawRect(v, o, end, x0, y0, w, h, enc) {   // jeden prostokat: RGB565 BE surowe (0) albo RLE (1)
+  if (!w || !h || x0 + w > 320 || y0 + h > 240) return;
+  const d = img.data, total = w * h, skip = (320 - w) * 4;
+  let x = 0, p = (y0 * 320 + x0) * 4, i = 0;
+  const px = (c) => {
+    d[p] = C5[c >> 11]; d[p + 1] = C6[(c >> 5) & 63]; d[p + 2] = C5[c & 31]; d[p + 3] = 255;
+    p += 4;
+    if (++x === w) { x = 0; p += skip; }
+  };
+  if (enc === 0) {
+    for (; i < total && o + 1 < end; i++, o += 2) px(v[o] << 8 | v[o + 1]);
+  } else {
+    while (i < total && o < end) {
+      const n = v[o++];
+      if (n < 128) { for (let k = 0; k <= n && i < total; k++, i++, o += 2) px(v[o] << 8 | v[o + 1]); }
+      else { const c = v[o] << 8 | v[o + 1]; o += 2; for (let k = 0; k < n - 126 && i < total; k++, i++) px(c); }
+    }
+  }
+  cx.putImageData(img, 0, 0, x0, y0, w, h);
+}
+function blit(buf) {                        // [2][liczba] + prostokaty [x][y][w][h] (u16 LE) [kod][dlugosc u32 LE][dane]
+  const v = new Uint8Array(buf);
+  if (v.length < 2 || v[0] !== 2) return;
+  let o = 2;
+  for (let k = 0; k < v[1] && o + 13 <= v.length; k++) {
+    const len = v[o + 9] | v[o + 10] << 8 | v[o + 11] << 16;
+    drawRect(v, o + 13, Math.min(v.length, o + 13 + len), v[o] | v[o + 1] << 8, v[o + 2] | v[o + 3] << 8,
+             v[o + 4] | v[o + 5] << 8, v[o + 6] | v[o + 7] << 8, v[o + 8]);
+    o += 13 + len;
+  }
+}
+function setBar(b) {                        // szary pasek skrotow T-Decka chowamy - zamiast niego przyciski
+  bar = b > 0 && b < 240 ? b : 0;
+  const h = bar || 240;
+  if (cv.height !== h) { cv.height = h; if (demoImg) cx.drawImage(demoImg, 0, 0, 320, 240); else cx.putImageData(img, 0, 0); }
+}
+let demoImg = null;
+function connect() {
+  ws = new WebSocket('ws://' + location.host + '/ws');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { live = true; $('#dot').classList.add('on'); ws.send(JSON.stringify({ t: 'full' })); };
+  ws.onclose = () => { live = false; $('#dot').classList.remove('on'); $('#scr').textContent = 'rozłączono - ponawiam...'; setTimeout(connect, 2000); };
+  ws.onmessage = (m) => {
+    if (typeof m.data !== 'string') { blit(m.data); return; }
+    let o;
+    try { o = JSON.parse(m.data); } catch (_) { return; }
+    if (o.t === 'hint') { hintLines = o.l || []; setBar(o.bar || 0); rebuild(); }
+    else if (o.t === 'info') { infoPages = o.p || []; rebuild(); }
+    else if (o.t === 'sstv') sstvNew(o.n, o.f);
+    else if (o.t === 'stan') {
+      $('#name').textContent = o.znak || 'T-Deck';
+      $('#scr').textContent = o.ekran || '';
+      $('#r70note').hidden = !o.r70;
+      $('#bat').textContent = (o.bat ? 'bateria ' + o.bat : '') + (o.kl > 1 ? ' · podglądów: ' + o.kl : '') +
+        (o.lan ? ' · sieć domowa: http://' + o.lan : '');
+    }
+  };
+}
+
+// ---------- zakladki
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('act', x === b));
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('act', x.id === 'tab-' + b.dataset.tab));
+  if (b.dataset.tab === 'konfig' && !$('#konfig').src) $('#konfig').src = live ? '/konfig' : 'about:blank';
+  if (b.dataset.tab === 'pliki') { galLoad('rx'); galLoad('tx'); }
+  if (b.dataset.tab === 'wifi') wifiLoad();
+}));
+
+// ---------- SSTV na zywo (22.11 uzytkownik: "po odbiorze SSTV wysylaj od razu zdjecia na komputer - widok i zapis")
+const sstvAuto = $('#sstvAuto');
+try { sstvAuto.checked = localStorage.getItem('sstvAuto') !== '0'; } catch (_) { /* bez pamieci przegladarki */ }
+sstvAuto.onchange = () => { try { localStorage.setItem('sstvAuto', sstvAuto.checked ? '1' : '0'); } catch (_) { /* nic */ } };
+function sstvSaved(fname) {                  // czy ten obraz juz zapisany na tym komputerze (jesli nie - oznacz)
+  let l = [];
+  try { l = JSON.parse(localStorage.getItem('sstvZapisane') || '[]'); } catch (_) { /* nic */ }
+  if (l.includes(fname)) return true;
+  l.push(fname);
+  try { localStorage.setItem('sstvZapisane', JSON.stringify(l.slice(-80))); } catch (_) { /* nic */ }
+  return false;
+}
+function sstvNew(n, f, tries) {
+  tries = tries || 0;
+  const again = () => { if (tries < 4) setTimeout(() => sstvNew(n, f, tries + 1), 2500); };
+  fetch('/sstv-file?k=rx&n=' + encodeURIComponent(n)).then((r) => r.blob()).then((b) => {
+    if (!b.size) { again(); return; }              // karta zajeta chwile (radio) - jeszcze raz
+    const url = URL.createObjectURL(b), fname = f || n;
+    const fig = document.createElement('figure');
+    fig.innerHTML = '<img alt=""><figcaption><b></b><a class="btn sm">zapisz</a></figcaption>';
+    fig.querySelector('img').src = url;
+    fig.querySelector('b').textContent = fname + ' · ' + new Date().toLocaleTimeString();
+    const a = fig.querySelector('a');
+    a.href = url;
+    a.download = fname;
+    fig.querySelector('img').onclick = () => { $('#modalImg').src = url; $('#modalCap').textContent = fname; $('#modal').hidden = false; };
+    const box = $('#sstvLive');
+    box.prepend(fig);
+    while (box.children.length > 6) box.lastChild.remove();
+    $('#sstvCard').hidden = false;
+    if (sstvAuto.checked && !sstvSaved(fname)) a.click();   // zapis do folderu Pobrane (raz na obraz)
+    if ($('#tab-pliki').classList.contains('act')) galLoad('rx');
+  }).catch(again);
+}
+$('#modal').onclick = () => { $('#modal').hidden = true; };
+
+// ---------- WiFi: wspolna lista sieci T-Decka (hasla zostaja w T-Decku)
+function wifiPost(url, data) {
+  return fetch(url, { method: 'POST', body: new URLSearchParams(data) }).then((r) => r.text());
+}
+function wifiLoad() {
+  if (location.protocol === 'file:') { $('#wifiStan').textContent = 'tryb pokazowy - dane z T-Decka po połączeniu'; return; }
+  fetch('/wifi-stan').then((r) => r.json()).then((j) => {
+    const st = { 1: 'szukam zapisanej sieci...', 2: 'łączę...', '-1': 'żadnej zapisanej sieci w zasięgu', '-2': 'nie udało się połączyć (hasło?)', '-3': 'sieć domowa zniknęła' };
+    $('#wifiStan').innerHTML = 'Własna sieć T-Decka: <b>' + esc(j.ap) + '</b> → http://192.168.4.1<br>' +
+      (j.lan ? 'Sieć domowa: <b class="ok">' + esc(j.siec) + '</b> → <a href="http://' + j.lan + '">http://' + j.lan + '</a>'
+             : 'Sieć domowa: <span class="no">' + (st[j.sta] || 'nie połączono') + '</span>');
+    const box = $('#wLista');
+    box.textContent = '';
+    for (const n of j.sieci) {
+      const row = document.createElement('div');
+      row.className = 'wrow';
+      row.innerHTML = '<span class="nm"></span><span class="tg"></span><button class="btn del">usuń</button>';
+      row.querySelector('.nm').textContent = n.s + (n.s === j.siec ? '  ✓' : '');
+      row.querySelector('.tg').textContent = n.h ? 'z hasłem' : 'otwarta';
+      row.querySelector('button').onclick = () => {
+        if (!confirm('Usunąć sieć ' + n.s + ' z T-Decka?')) return;
+        wifiPost('/wifi-usun', { s: n.s }).then((t) => { $('#wMsg').textContent = t; wifiLoad(); });
+      };
+      box.appendChild(row);
+    }
+    if (!j.sieci.length) box.innerHTML = '<span class="small" style="margin:0">Brak zapisanych sieci.</span>';
+  }).catch((e) => { $('#wifiStan').textContent = 'błąd: ' + e; });
+}
+$('#wOdsw').onclick = wifiLoad;
+$('#wPolacz').onclick = () => wifiPost('/wifi-polacz', {}).then((t) => { $('#wMsg').textContent = t; setTimeout(wifiLoad, 6000); });
+$('#wPokaz').onclick = () => { const p = $('#wPass'); p.type = p.type === 'password' ? 'text' : 'password'; $('#wPokaz').textContent = p.type === 'password' ? 'pokaż' : 'ukryj'; };
+$('#wZapisz').onclick = () => {
+  const s = $('#wSsid').value.trim(), p = $('#wPass').value;
+  if (!s) { $('#wMsg').textContent = 'Podaj nazwę sieci.'; return; }
+  if (p && (p.length < 8 || p.length > 63)) { $('#wMsg').textContent = 'Hasło WPA ma 8-63 znaki (puste = sieć otwarta).'; return; }
+  wifiPost('/wifi-dodaj', { s, p }).then((t) => { $('#wMsg').textContent = t; $('#wPass').value = ''; wifiLoad(); setTimeout(wifiLoad, 8000); });
+};
+$('#wSzukaj').onclick = () => {
+  const box = $('#wSkan');
+  box.innerHTML = '<div class="small">szukam sieci (kilka sekund; telefon w sieci T-Decka może na chwilę stracić połączenie)...</div>';
+  fetch('/wifi-szukaj').then(() => {
+    let n = 0;
+    const poll = () => fetch('/wifi-szukaj?wynik=1').then((r) => r.json()).then((j) => {
+      if (j.stan === 'szukam' && ++n < 15) { setTimeout(poll, 1000); return; }
+      if (j.stan !== 'gotowe') { box.innerHTML = '<div class="small">' + (j.stan === 'zajete' ? 'T-Deck właśnie łączy się z siecią - spróbuj za chwilę' : 'skanowanie nie wyszło') + '</div>'; return; }
+      box.textContent = '';
+      for (const w of j.sieci) {
+        const el = document.createElement('div');
+        el.className = 'wsk';
+        el.innerHTML = '<span class="nm"></span><span class="tg"></span>';
+        el.querySelector('.nm').textContent = w.s;
+        el.querySelector('.tg').textContent = w.r + ' dBm · kan. ' + w.k + (w.z ? ' · 🔒' : ' · otwarta');
+        el.onclick = () => { $('#wSsid').value = w.s; $('#wPass').focus(); };
+        box.appendChild(el);
+      }
+      if (!j.sieci.length) box.innerHTML = '<div class="small">nie widać żadnej sieci</div>';
+    }).catch(() => { box.innerHTML = '<div class="small">błąd skanowania</div>'; });
+    setTimeout(poll, 1500);
+  });
+};
+
+// ---------- pliki: SSTV (odebrane / do nadania) i KML
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function galLoad(k) {
+  const box = $(k === 'rx' ? '#galRx' : '#galTx'), info = $(k === 'rx' ? '#galRxInfo' : '#galTxInfo');
+  if (location.protocol === 'file:') { info.textContent = 'tryb pokazowy - lista z T-Decka po połączeniu'; return; }
+  info.textContent = 'wczytuję...';
+  fetch('/sstv-list?k=' + k).then((r) => r.json()).then((j) => {
+    box.textContent = '';
+    for (const f of j.files) {
+      const q = 'k=' + k + '&n=' + encodeURIComponent(f.n);
+      const fig = document.createElement('figure');
+      fig.innerHTML = '<img loading="lazy" alt="" src="/sstv-file?' + q + '"><figcaption><b>' + esc(f.n) + '</b>' +
+        Math.round(f.s / 1024) + ' KB · ' + esc(f.w) + '<a class="btn sm" href="/sstv-file?' + q + '&dl=1" download="' + esc(f.n) + '">pobierz</a>' +
+        '<button class="btn del" data-del="' + esc(f.n) + '" data-k="' + k + '">usuń</button></figcaption>';
+      box.appendChild(fig);
+    }
+    info.textContent = (j.files.length ? '' : 'brak obrazów · ') + 'zapis: ' + j.where + ', wolne ' + j.free + ' KB' +
+      (j.karta === 'zajeta' ? ' · karta SD niedostępna, gdy radio odbiera (Radio70 / APRS 2m / SSTV) - widać tylko pamięć T-Decka' : '');
+  }).catch((e) => { info.textContent = 'błąd: ' + e; });
+}
+document.addEventListener('click', (e) => {
+  const rl = e.target.closest('[data-rl]');
+  if (rl) { galLoad(rl.dataset.rl); return; }
+  const d = e.target.closest('[data-del]');
+  if (d && confirm('Usunąć ' + d.dataset.del + '?')) {
+    fetch('/sstv-del?k=' + d.dataset.k + '&name=' + encodeURIComponent(d.dataset.del), { method: 'POST' })
+      .then((r) => r.text()).then((t) => { $(d.dataset.k === 'rx' ? '#galRxInfo' : '#galTxInfo').textContent = t; galLoad(d.dataset.k); });
+  }
+});
+const upCv = $('#upCv'), upCx = upCv.getContext('2d');
+let upOk = false;
+upCx.fillStyle = '#222'; upCx.fillRect(0, 0, 320, 256);
+// 23.11 (uzytkownik: "upload zdjec niech automatycznie uzupelnia oryginalna nazwe obrazu"): przy KAZDYM wyborze pliku
+// nazwa z pliku - polskie litery bez ogonkow, spacje = _, max 18 znakow (limit nazw w pamieci T-Decka)
+const PLASCII = { 'ą': 'a', 'ć': 'c', 'ę': 'e', 'ł': 'l', 'ń': 'n', 'ó': 'o', 'ś': 's', 'ź': 'z', 'ż': 'z',
+                  'Ą': 'A', 'Ć': 'C', 'Ę': 'E', 'Ł': 'L', 'Ń': 'N', 'Ó': 'O', 'Ś': 'S', 'Ź': 'Z', 'Ż': 'Z' };
+function upSafeName(s) {
+  return s.replace(/\.[^.]+$/, '').replace(/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/g, (c) => PLASCII[c]).normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[\s.]+/g, '_').replace(/[^A-Za-z0-9_-]/g, '').replace(/_+/g, '_')
+    .replace(/^[_-]+/, '').slice(0, 18).replace(/[_-]+$/, '');
+}
+$('#upFile').addEventListener('change', (e) => {
+  const fl = e.target.files[0];
+  if (!fl) return;
+  $('#upName').value = upSafeName(fl.name) || 'obraz';
+  const im = new Image();
+  im.onload = () => {                       // przyciecie do 5:4 jak na T-Decku (320x256)
+    const W = im.width, H = im.height, a = 320 / 256;
+    let sw = W, sh = H, sx = 0, sy = 0;
+    if (W / H > a) { sw = H * a; sx = (W - sw) / 2; } else { sh = W / a; sy = (H - sh) / 2; }
+    upCx.drawImage(im, sx, sy, sw, sh, 0, 0, 320, 256);
+    upOk = true;
+  };
+  im.src = URL.createObjectURL(fl);
+});
+// 23.11 (uzytkownik: "slad kml tytuluj aktualna data i godzina pobrania"): nazwa z zegara tego komputera / telefonu,
+// T-Deck odsyla ja w naglowku (bez niej wzialby swoj zegar GPS)
+$('#kmlGet').addEventListener('click', (e) => {
+  const d = new Date(), p = (v) => String(v).padStart(2, '0');
+  const n = 'slad_gps_' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_' + p(d.getHours()) + '-' +
+            p(d.getMinutes()) + '-' + p(d.getSeconds()) + '.kml';
+  e.currentTarget.download = n;
+  e.currentTarget.href = '/slad.kml?n=' + encodeURIComponent(n);
+});
+$('#upGo').addEventListener('click', () => {
+  if (!upOk) { $('#upMsg').textContent = 'Najpierw wybierz zdjęcie.'; return; }
+  upCv.toBlob((b) => {
+    const n = $('#upName').value.replace(/[^A-Za-z0-9_-]/g, '') || 'obraz';
+    $('#upMsg').textContent = 'wysyłam (' + Math.round(b.size / 1024) + ' KB)...';
+    fetch('/sstv-upload?name=' + encodeURIComponent(n), { method: 'POST', body: b })
+      .then((r) => r.text()).then((t) => { $('#upMsg').textContent = t; galLoad('tx'); })
+      .catch((e) => { $('#upMsg').textContent = 'błąd: ' + e; });
+  }, 'image/jpeg', 0.9);
+});
+
+// ---------- 29.11 TRASY I KML (uzytkownik: "pliki .kml dekodowalne ... w panelu www i zeby dalo sie wyeksportowac fajne
+// zdjecia z niego ... obsluga predkosci punktow, wszystkich danych z .kml", "mapa ta obecna" = mapa T-Decka)
+const TR = { list: [], R: null, src: null, view: null, meta: null, metaTried: false, tiles: new Map(), pend: new Set(),
+             hover: -1, sx: null, sy: null, play: null, bg: 'd', col: 's', drag: null, info: null };
+const LCOL_N = ['#3b7fd1', '#4f8fe6', '#5aa9e6', '#8a8f94', '#d8c07a', '#f2b33d', '#f08a3c', '#e8553f', '#b45cd6', '#b9b3a2', '#8f9aa3', '#a0784a', '#7d8a80', '#6b7377'];
+const LCOL_D = ['#7fb0ea', '#6da2e6', '#7fb0ea', '#7a7f84', '#d9a520', '#f0a020', '#ea6b1c', '#c8361f', '#a03cc8', '#9a958a', '#ffffff', '#9b6b3c', '#8a8a80', '#b8b8b0'];
+const LW = [1.1, 1.5, 1.1, 1.3, 2.3, 2.9, 3.3, 3.7, 1.4, 1.7, 1.2, 1.0, 0.9, 0.8];
+const LMAX = [1e9, 600, 1e9, 130, 130, 1100, 1e9, 1e9, 1e9, 160, 24, 24, 12, 24];
+const LDASH = { 3: [7, 5], 8: [9, 5], 11: [5, 3], 12: [1.5, 3] };
+const ORDER = [0, 2, 1, 13, 12, 11, 10, 9, 3, 4, 5, 6, 7, 8];
+const PMAX = [1e9, 2100, 520, 70];
+const PAL = [[91, 44, 131], [59, 111, 212], [31, 184, 196], [60, 207, 110], [242, 212, 61], [242, 140, 40], [229, 56, 59]];
+
+function palC(x) {                          // 0..1 -> kolor (fiolet ... czerwony, jak na T-Decku)
+  x = Math.max(0, Math.min(1, x || 0)) * 6;
+  const i = Math.min(5, Math.floor(x)), u = x - i, a = PAL[i], b = PAL[i + 1];
+  return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * u) + ',' + Math.round(a[1] + (b[1] - a[1]) * u) + ',' + Math.round(a[2] + (b[2] - a[2]) * u) + ')';
+}
+if (!CanvasRenderingContext2D.prototype.roundRect) {        // starsze przegladarki
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) { this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r); this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath(); };
+}
+const rad = (d) => d * Math.PI / 180;
+function hav(a, b) {
+  const la1 = rad(a.la), la2 = rad(b.la), s = Math.sin((la2 - la1) / 2), q = Math.sin(rad(b.lo - a.lo) / 2);
+  const h = s * s + Math.cos(la1) * Math.cos(la2) * q * q;
+  return 2 * 6371008.8 * Math.asin(Math.sqrt(Math.min(1, h)));
+}
+function brg(a, b) {
+  const la1 = rad(a.la), la2 = rad(b.la), dl = rad(b.lo - a.lo);
+  const d = Math.atan2(Math.sin(dl) * Math.cos(la2), Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dl)) * 180 / Math.PI;
+  return (d + 360) % 360;
+}
+const p2 = (v) => String(v).padStart(2, '0');
+function fTime(t, sec) { if (!t) return '-'; const d = new Date(t * 1000); return p2(d.getHours()) + ':' + p2(d.getMinutes()) + (sec === false ? '' : ':' + p2(d.getSeconds())); }
+function fDate(t) { if (!t) return '-'; const d = new Date(t * 1000); return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear(); }
+function fDur(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? h + ' h ' + p2(m) + ' min' : m + ' min ' + p2(s % 60) + ' s'; }
+function fKm(m) { return m < 1000 ? Math.round(m) + ' m' : (m < 100000 ? (m / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(m / 1000) + ' km'); }
+const fN = (v, d) => (v == null || !isFinite(v)) ? '-' : v.toFixed(d).replace('.', ',');
+
+// ---------- KML / KMZ -> trasa {name, p:[{la,lo,t,alt,spd,crs,seg,ex}], w:[...], ex:[nazwy], spdSrc}
+function stripHtml(s) {
+  if (!/[<&]/.test(s)) return s.replace(/\s+/g, ' ').trim();
+  const d = new DOMParser().parseFromString(s, 'text/html');
+  return (d.body.textContent || '').replace(/\s+/g, ' ').trim();
+}
+function kmlParse(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const byL = (el, ln) => Array.from(el.getElementsByTagNameNS('*', ln));
+  if (!byL(doc, 'Placemark').length) throw new Error('w pliku nie ma Placemark (to nie jest KML ze śladem)');
+  const child = (el, ln) => { if (!el) return null; for (const c of el.children) if (c.localName === ln) return c; return null; };
+  const tx = (el) => (el ? el.textContent.trim() : '');
+  const R = { name: '', p: [], w: [], ex: [], spdSrc: 0 };
+  const exIdx = (nm) => { let i = R.ex.indexOf(nm); if (i < 0 && R.ex.length < 16) { R.ex.push(nm); i = R.ex.length - 1; } return i; };
+  const isSpd = (n) => /speed|predk|prędk|veloc|kmh|spd/i.test(n), isCrs = (n) => /course|kurs|heading|bearing|kierun|azimuth|cog/i.test(n);
+  let hint = 0;
+  const spdHint = (n) => { if (/kmh|km\/h|kph|predk|prędk/i.test(n)) hint = 1; else if (/knot|\bkn\b/i.test(n)) hint = 3; else if (!hint) hint = 2; };
+  const okLL = (la, lo) => isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180;
+  const tOf = (s) => { const v = Date.parse(s); return isFinite(v) ? Math.round(v / 1000) : 0; };
+  const d0 = byL(doc, 'Document')[0] || byL(doc, 'Folder')[0];
+  R.name = tx(child(d0, 'name'));
+  let firstTrack = '';
+  for (const pm of byL(doc, 'Placemark')) {
+    const pmName = tx(child(pm, 'name')), pmDesc = stripHtml(tx(child(pm, 'description')));
+    const trs = byL(pm, 'Track'), lss = [...byL(pm, 'LineString'), ...byL(pm, 'LinearRing')];
+    for (const tr of trs) {
+      const whens = Array.from(tr.children).filter((e) => e.localName === 'when').map((e) => tOf(e.textContent.trim()));
+      const coords = Array.from(tr.children).filter((e) => e.localName === 'coord');
+      const start = R.p.length;
+      coords.forEach((c, i) => {
+        const v = c.textContent.trim().split(/\s+/).map(Number);
+        if (v.length >= 2 && okLL(v[1], v[0]))
+          R.p.push({ la: v[1], lo: v[0], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null, t: whens[i] || 0, spd: null, crs: null, seg: R.p.length === start, ex: [] });
+      });
+      for (const sad of byL(tr, 'SimpleArrayData')) {
+        const nm = sad.getAttribute('name') || '';
+        let tg;
+        if (isSpd(nm)) { tg = 'spd'; spdHint(nm); } else if (isCrs(nm)) tg = 'crs'; else tg = exIdx(nm);
+        byL(sad, 'value').forEach((e, i) => {
+          const P = R.p[start + i], s = e.textContent.trim();
+          if (!P || s === '') return;
+          const x = Number(s);
+          if (!isFinite(x)) return;
+          if (tg === 'spd') P.spd = x; else if (tg === 'crs') P.crs = ((x % 360) + 360) % 360; else if (tg >= 0) P.ex[tg] = x;
+        });
+      }
+      if (coords.length && !firstTrack) firstTrack = pmName;
+    }
+    for (const ls of lss) {
+      let first = true;
+      for (const tu of tx(child(ls, 'coordinates')).split(/\s+/)) {
+        const v = tu.split(',').map(Number);
+        if (v.length >= 2 && okLL(v[1], v[0])) { R.p.push({ la: v[1], lo: v[0], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null, t: 0, spd: null, crs: null, seg: first, ex: [] }); first = false; }
+      }
+      if (!first && !firstTrack) firstTrack = pmName;
+    }
+    const pt = byL(pm, 'Point')[0];
+    if (pt && !trs.length && !lss.length) {
+      const v = tx(child(pt, 'coordinates')).split(',').map(Number);
+      if (v.length >= 2 && okLL(v[1], v[0])) {
+        const ts = byL(pm, 'TimeStamp')[0], sp = byL(pm, 'TimeSpan')[0];
+        const t = ts ? tOf(tx(byL(ts, 'when')[0])) : (sp ? tOf(tx(byL(sp, 'begin')[0])) : 0);
+        const data = {};
+        for (const dd of byL(pm, 'Data')) { const nm = dd.getAttribute('name'), vv = byL(dd, 'value')[0]; if (nm && vv) data[nm] = vv.textContent.trim(); }
+        for (const sd of byL(pm, 'SimpleData')) { const nm = sd.getAttribute('name'); if (nm) data[nm] = sd.textContent.trim(); }
+        R.w.push({ la: v[1], lo: v[0], alt: v.length > 2 && isFinite(v[2]) ? v[2] : null, t, name: pmName, desc: pmDesc, data });
+      }
+    }
+  }
+  if (!R.p.length && R.w.filter((w) => w.t).length >= 2) {        // loger: kazda pozycja jako Placemark z czasem
+    R.w.filter((w) => w.t).sort((a, b) => a.t - b.t).forEach((w, i) => {
+      const P = { la: w.la, lo: w.lo, alt: w.alt, t: w.t, spd: null, crs: null, seg: i === 0, ex: [] };
+      for (const [k, s] of Object.entries(w.data)) {
+        const x = Number(s);
+        if (!isFinite(x)) continue;
+        if (isSpd(k)) { P.spd = x; spdHint(k); } else if (isCrs(k)) P.crs = x; else P.ex[exIdx(k)] = x;
+      }
+      R.p.push(P);
+    });
+    R.w = R.w.filter((w) => !w.t || w.name);
+    if (R.w.length > 200) R.w = [];
+  }
+  if (!R.p.length && !R.w.length) throw new Error('brak śladu i punktów w pliku');
+  // predkosc z pliku: jednostka z porownania z predkoscia liczona z punktow (jak na T-Decku)
+  const have = R.p.some((P) => P.spd != null);
+  if (have) {
+    const q = [];
+    for (let i = 1; i < R.p.length && q.length < 600; i++) {
+      const a = R.p[i - 1], b = R.p[i];
+      if (b.seg || !a.t || !b.t || b.t <= a.t || b.t - a.t > 120 || b.spd == null) continue;
+      const kmh = hav(a, b) / (b.t - a.t) * 3.6;
+      if (kmh >= 4 && b.spd >= 0.5) q.push(b.spd / kmh);
+    }
+    q.sort((a, b) => a - b);
+    let f = 1, src = 1;
+    if (q.length >= 5) { const m = q[q.length >> 1]; if (m > 0.18 && m < 0.45) { f = 3.6; src = 2; } else if (m >= 0.45 && m < 0.75) { f = 1.852; src = 3; } }
+    else if (hint === 2) { f = 3.6; src = 2; } else if (hint === 3) { f = 1.852; src = 3; }
+    if (f !== 1) R.p.forEach((P) => { if (P.spd != null) P.spd *= f; });
+    R.spdSrc = src;
+  } else {
+    let any = false;
+    R.p.forEach((P, i) => {
+      const a = i > 0 && !P.seg ? R.p[i - 1] : P, b = i + 1 < R.p.length && !R.p[i + 1].seg ? R.p[i + 1] : P;
+      if (a === b || !a.t || !b.t || b.t <= a.t) return;
+      const v = hav(a, b) / (b.t - a.t) * 3.6;
+      if (v >= 0 && v < 2000) { P.spd = v; any = true; }
+    });
+    if (any) R.spdSrc = 4;
+  }
+  if (!R.name) R.name = firstTrack || 'Trasa';
+  if (R.p.length) R.p[0].seg = true;
+  return R;
+}
+async function unzipKml(buf) {               // KMZ = ZIP z doc.kml (bez bibliotek: katalog centralny + deflate-raw)
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let e = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65600); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('uszkodzony plik KMZ');
+  const n = dv.getUint16(e + 10, true);
+  let p = dv.getUint32(e + 16, true), best = null;
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const meth = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true),
+          xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    if (/\.kml$/i.test(name) && (!best || /(^|\/)doc\.kml$/i.test(name))) best = { meth, csz, off };
+    p += 46 + nl + xl + cl;
+  }
+  if (!best) throw new Error('w KMZ nie ma pliku .kml');
+  const lo = best.off, data = u8.subarray(lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true));
+  const raw = data.subarray(0, best.csz);
+  if (best.meth === 0) return new TextDecoder().decode(raw);
+  if (best.meth !== 8 || typeof DecompressionStream === 'undefined') throw new Error('tej kompresji KMZ przeglądarka nie rozpakuje');
+  const st = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return await new Response(st).text();
+}
+async function fileText(fl) {
+  const buf = await fl.arrayBuffer();
+  const u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) return await unzipKml(buf);
+  return new TextDecoder().decode(u8);
+}
+
+// ---------- statystyka, czas odtwarzania
+function trPrep(R) {
+  const P = R.p, n = P.length;
+  R.cd = new Float64Array(n);
+  let d = 0, moving = 0, up = 0, down = 0, aPrev = null, aMin = Infinity, aMax = -Infinity, vmax = 0;
+  const sp = [];
+  for (let i = 0; i < n; i++) {
+    if (i && !P[i].seg) {
+      const s = hav(P[i - 1], P[i]);
+      d += s;
+      const dt = P[i].t - P[i - 1].t;
+      if (P[i].t && P[i - 1].t && dt > 0 && dt <= 120 && s / dt > 0.55) moving += dt;
+    }
+    R.cd[i] = d;
+    const a = P[i].alt;
+    if (a != null) {
+      aMin = Math.min(aMin, a); aMax = Math.max(aMax, a);
+      if (aPrev == null) aPrev = a; else if (a - aPrev >= 3) { up += a - aPrev; aPrev = a; } else if (aPrev - a >= 3) { down += aPrev - a; aPrev = a; }
+    }
+    if (P[i].spd != null) { sp.push(P[i].spd); vmax = Math.max(vmax, P[i].spd); }
+  }
+  const tt = P.filter((p) => p.t);
+  R.t0 = tt.length ? tt[0].t : 0;
+  R.t1 = tt.length ? tt[tt.length - 1].t : 0;
+  R.dist = d; R.moving = moving; R.up = up; R.down = down;
+  R.aMin = isFinite(aMin) ? aMin : null; R.aMax = isFinite(aMax) ? aMax : null;
+  sp.sort((a, b) => a - b);
+  R.vscale = Math.max(6, sp.length > 4 ? sp[Math.floor(sp.length * 0.95)] : 50);
+  R.vmax = Math.max(vmax, 0);
+  R.dur = R.t1 > R.t0 ? R.t1 - R.t0 : 0;
+  R.vavg = R.dur ? d / R.dur * 3.6 : null;
+  R.vmov = moving ? d / moving * 3.6 : null;
+  R.pb = new Float64Array(n);                     // odtwarzanie: postoje > 60 s jako 2 s, bez czasu 40 km/h
+  for (let i = 1; i < n; i++) {
+    const a = P[i - 1], b = P[i];
+    let dt = b.seg ? 2 : (a.t && b.t && b.t >= a.t ? (b.t - a.t > 60 ? 2 : b.t - a.t) : hav(a, b) / 11.1);
+    R.pb[i] = R.pb[i - 1] + Math.max(0.05, dt);
+  }
+  let la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+  for (const q of [...P, ...R.w]) { la0 = Math.min(la0, q.la); la1 = Math.max(la1, q.la); lo0 = Math.min(lo0, q.lo); lo1 = Math.max(lo1, q.lo); }
+  R.bb = [la0, la1, lo0, lo1];
+  return R;
+}
+
+// ---------- mapa T-Decka (te same kafle co na ekranie: /mapa-info, /mapa-kafle)
+async function trMeta() {
+  if (TR.metaTried) return TR.meta;
+  TR.metaTried = true;
+  if (location.protocol === 'file:') return null;
+  try { const r = await fetch('/mapa-info'); if (r.ok) TR.meta = await r.json(); } catch (e) { TR.meta = null; }
+  if (TR.meta) TR.meta.L = TR.meta.l.map((L) => ({ lat0: L.lat0 * 1e-5, lon0: L.lon0 * 1e-5, dlat: L.dlat * 1e-5, dlon: L.dlon * 1e-5, nx: L.nx, ny: L.ny, sh: L.sh }));
+  return TR.meta;
+}
+const utf8 = new TextDecoder();
+function decodeTile(u8, off, len, L, tx, ty, v) {
+  const lines = [], places = [];
+  const la0 = L.lat0 + ty * L.dlat, lo0 = L.lon0 + tx * L.dlon, fx = L.dlon / 65535, fy = L.dlat / 65535, S = v === 3 ? 2 ** L.sh : 1;
+  let p = off;
+  const e = off + len;
+  const rdV = () => { let x = 0, m = 1; for (let k = 0; k < 6; k++) { const b = u8[p++]; x += (b & 127) * m; if (!(b & 128)) break; m *= 128; } return x; };
+  const rdZ = () => { const x = rdV(); return x % 2 ? -(x + 1) / 2 : x / 2; };
+  while (p < e) {
+    const c = u8[p];
+    if (c & 0x80) {
+      const n = u8[p + 5];
+      places.push({ cls: c & 127, lo: lo0 + (u8[p + 1] | (u8[p + 2] << 8)) * fx, la: la0 + (u8[p + 3] | (u8[p + 4] << 8)) * fy, name: utf8.decode(u8.subarray(p + 6, p + 6 + n)) });
+      p += 6 + n;
+      continue;
+    }
+    if (v === 3) {
+      p++;
+      const Ln = rdV(), re = p + Ln;
+      let qx = rdV(), qy = rdV();
+      const pts = [lo0 + qx * S * fx, la0 + qy * S * fy];
+      while (p < re) { qx += rdZ(); qy += rdZ(); pts.push(lo0 + qx * S * fx, la0 + qy * S * fy); }
+      p = re;
+      if (c <= 13) lines.push({ c, pts: Float64Array.from(pts) });
+    } else {
+      const n = u8[p + 1] | (u8[p + 2] << 8);
+      p += 3;
+      const pts = new Float64Array(n * 2);
+      for (let i = 0; i < n; i++, p += 4) { pts[2 * i] = lo0 + (u8[p] | (u8[p + 1] << 8)) * fx; pts[2 * i + 1] = la0 + (u8[p + 2] | (u8[p + 3] << 8)) * fy; }
+      if (c <= 13) lines.push({ c, pts });
+    }
+  }
+  return { lines, places };
+}
+function viewLevels(mpp) { const m = TR.meta; if (!m) return []; const a = [mpp <= 128 ? 1 : 0]; if (m.L.length > 2 && mpp <= 48) a.unshift(2); return a; }
+function tileRange(V, li) {
+  const L = TR.meta.L[li];
+  const latMin = V.la - (V.h / 2) / V.ky, latMax = V.la + (V.h / 2) / V.ky, lonMin = V.lo - (V.w / 2) / V.kx, lonMax = V.lo + (V.w / 2) / V.kx;
+  const x0 = Math.max(0, Math.floor((lonMin - L.lon0) / L.dlon)), x1 = Math.min(L.nx - 1, Math.floor((lonMax - L.lon0) / L.dlon));
+  const y0 = Math.max(0, Math.floor((latMin - L.lat0) / L.dlat)), y1 = Math.min(L.ny - 1, Math.floor((latMax - L.lat0) / L.dlat));
+  return x1 < x0 || y1 < y0 ? null : [x0, y0, x1, y1];
+}
+async function fetchTiles(V) {               // brakujace kafle widoku, prostokatami do 400 kafli; wynik = ile nowych
+  const m = await trMeta();
+  if (!m) return 0;
+  let added = 0;
+  const jobs = [];
+  for (const li of viewLevels(V.mpp)) {
+    const rg = tileRange(V, li);
+    if (!rg) continue;
+    const [x0, y0, x1, y1] = rg;
+    const step = Math.max(1, Math.floor(Math.sqrt(400)));
+    for (let ya = y0; ya <= y1; ya += step)
+      for (let xa = x0; xa <= x1; xa += step) {
+        const xb = Math.min(x1, xa + step - 1), yb = Math.min(y1, ya + step - 1);
+        let miss = false;
+        for (let y = ya; y <= yb && !miss; y++) for (let x = xa; x <= xb && !miss; x++) if (!TR.tiles.has(li + ':' + x + ':' + y)) miss = true;
+        const key = li + ':' + xa + ':' + ya + ':' + xb + ':' + yb;
+        if (miss && !TR.pend.has(key)) jobs.push([li, xa, ya, xb, yb, key]);
+      }
+  }
+  for (const [li, xa, ya, xb, yb, key] of jobs) {
+    TR.pend.add(key);
+    try {
+      const r = await fetch('/mapa-kafle?l=' + li + '&x0=' + xa + '&y0=' + ya + '&x1=' + xb + '&y1=' + yb);
+      const u8 = new Uint8Array(await r.arrayBuffer()), dv = new DataView(u8.buffer);
+      let p = 0;
+      while (p + 8 <= u8.length) {
+        const tx = dv.getUint16(p, true), ty = dv.getUint16(p + 2, true), ln = dv.getUint32(p + 4, true);
+        p += 8;
+        if (p + ln > u8.length) break;
+        TR.tiles.set(li + ':' + tx + ':' + ty, ln ? decodeTile(u8, p, ln, TR.meta.L[li], tx, ty, TR.meta.v) : { lines: [], places: [] });
+        added++;
+        p += ln;
+      }
+    } catch (e) { /* nastepnym razem */ }
+    TR.pend.delete(key);
+  }
+  return added;
+}
+async function tilesReady(V) {            // obraz PNG: czekam na wszystkie kafle widoku (do 20 s)
+  const t0 = Date.now();
+  for (;;) {
+    await fetchTiles(V);
+    let miss = 0;
+    for (const li of viewLevels(V.mpp)) {
+      const rg = tileRange(V, li);
+      if (!rg) continue;
+      for (let y = rg[1]; y <= rg[3]; y++) for (let x = rg[0]; x <= rg[2]; x++) if (!TR.tiles.has(li + ':' + x + ':' + y)) miss++;
+    }
+    if (!miss || Date.now() - t0 > 20000) return miss;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+function drawBase(c, V, opt) {               // tlo + drogi / wody / miejscowosci z kafli (jak ekran T-Decka, ladniej)
+  const day = opt.bg === 'l';
+  c.fillStyle = opt.bg === 'n' ? '#11181b' : (day ? '#f4f2ec' : '#0e1517');
+  c.fillRect(0, 0, V.w, V.h);
+  if (opt.bg === 'n' || !TR.meta) {
+    c.strokeStyle = 'rgba(143,164,168,.12)';
+    c.lineWidth = 1;
+    const st = 100;
+    for (let x = (V.w / 2) % st; x < V.w; x += st) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, V.h); c.stroke(); }
+    for (let y = (V.h / 2) % st; y < V.h; y += st) { c.beginPath(); c.moveTo(0, y); c.lineTo(V.w, y); c.stroke(); }
+    return;
+  }
+  const s = opt.scale || 1, wm = (V.mpp <= 4 ? 2.2 : V.mpp <= 16 ? 1.6 : V.mpp <= 64 ? 1.25 : 1) * s;
+  const byC = new Map(), places = [];
+  for (const li of viewLevels(V.mpp)) {
+    const rg = tileRange(V, li);
+    if (!rg) continue;
+    for (let y = rg[1]; y <= rg[3]; y++)
+      for (let x = rg[0]; x <= rg[2]; x++) {
+        const t = TR.tiles.get(li + ':' + x + ':' + y);
+        if (!t) continue;
+        for (const ln of t.lines) { if (V.mpp > LMAX[ln.c] * 1.5) continue; if (!byC.has(ln.c)) byC.set(ln.c, []); byC.get(ln.c).push(ln.pts); }
+        if (li !== 2) for (const pl of t.places) if (pl.cls < 4 && V.mpp <= PMAX[pl.cls] * 1.6) places.push(pl);
+      }
+  }
+  const X = (lo) => V.w / 2 + (lo - V.lo) * V.kx, Y = (la) => V.h / 2 - (la - V.la) * V.ky;
+  const pathOf = (arr) => {
+    c.beginPath();
+    for (const pts of arr) {
+      c.moveTo(X(pts[0]), Y(pts[1]));
+      for (let i = 2; i < pts.length; i += 2) c.lineTo(X(pts[i]), Y(pts[i + 1]));
+    }
+  };
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const cl of ORDER) {
+    const arr = byC.get(cl);
+    if (!arr) continue;
+    const w = LW[cl] * wm, col = (day ? LCOL_D : LCOL_N)[cl];
+    pathOf(arr);
+    if (cl >= 4 && cl <= 7) {                  // glowne drogi z obwodka
+      c.strokeStyle = day ? 'rgba(80,60,30,.55)' : 'rgba(0,0,0,.65)';
+      c.lineWidth = w + 1.6 * s;
+      c.setLineDash([]);
+      c.stroke();
+    }
+    c.strokeStyle = col;
+    c.globalAlpha = cl >= 9 ? 0.85 : 1;
+    c.lineWidth = w;
+    c.setLineDash(LDASH[cl] ? LDASH[cl].map((v) => v * s) : []);
+    c.stroke();
+    c.globalAlpha = 1;
+  }
+  c.setLineDash([]);
+  const taken = [];
+  const fs = [15, 13, 12, 11];
+  places.sort((a, b) => a.cls - b.cls);
+  for (const pl of places) {
+    const x = X(pl.lo), y = Y(pl.la);
+    if (x < -50 || y < -20 || x > V.w + 50 || y > V.h + 20) continue;
+    c.font = (pl.cls <= 1 ? '600 ' : '') + fs[pl.cls] * s + 'px system-ui, sans-serif';
+    const w = c.measureText(pl.name).width, h = fs[pl.cls] * s;
+    const r = [x + 5 * s, y - h / 2 - 2 * s, x + 5 * s + w, y + h / 2 + 2 * s];
+    if (taken.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) continue;
+    taken.push(r);
+    c.fillStyle = day ? '#333' : '#dfe8ea';
+    c.beginPath(); c.arc(x, y, (pl.cls <= 1 ? 3 : 2) * s, 0, 7); c.fill();
+    c.lineWidth = 3 * s;
+    c.strokeStyle = day ? 'rgba(255,255,255,.85)' : 'rgba(0,0,0,.75)';
+    c.strokeText(pl.name, r[0], y + h / 2 - 3 * s);
+    c.fillText(pl.name, r[0], y + h / 2 - 3 * s);
+  }
+}
+
+// ---------- trasa na mapie
+function colOf(R, i, mode) {
+  const P = R.p[i];
+  if (mode === 'a') return P.alt == null || R.aMin == null || R.aMax <= R.aMin ? '#c6cfd1' : palC((P.alt - R.aMin) / (R.aMax - R.aMin));
+  if (mode === 'c') return '#adff29';
+  return P.spd == null ? '#c6cfd1' : palC(P.spd / R.vscale);
+}
+function drawRoute(c, V, R, opt) {
+  const s = opt.scale || 1, P = R.p, n = P.length;
+  const X = (lo) => V.w / 2 + (lo - V.lo) * V.kx, Y = (la) => V.h / 2 - (la - V.la) * V.ky;
+  const sx = new Float32Array(n), sy = new Float32Array(n);
+  for (let i = 0; i < n; i++) { sx[i] = X(P[i].lo); sy[i] = Y(P[i].la); }
+  if (opt.keep) { TR.sx = sx; TR.sy = sy; }
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath();                              // obwodka calej trasy
+  for (let i = 0; i < n; i++) { if (P[i].seg) c.moveTo(sx[i], sy[i]); else c.lineTo(sx[i], sy[i]); }
+  c.strokeStyle = 'rgba(0,0,0,.8)';
+  c.lineWidth = 7.5 * s;
+  c.stroke();
+  const passed = opt.passed == null ? n : opt.passed;
+  let lastC = null;
+  c.lineWidth = 4.5 * s;
+  for (let i = 1; i < n; i++) {               // odcinki w kolorach (laczone, gdy ten sam kolor)
+    if (P[i].seg) continue;
+    const col = colOf(R, i, opt.col);
+    if (col !== lastC || i % 64 === 0) {
+      if (lastC) c.stroke();
+      c.beginPath();
+      c.moveTo(sx[i - 1], sy[i - 1]);
+      c.strokeStyle = col;
+      c.globalAlpha = i > passed ? 0.35 : 1;
+      lastC = col;
+    }
+    c.lineTo(sx[i], sy[i]);
+  }
+  if (lastC) c.stroke();
+  c.globalAlpha = 1;
+  const pin = (x, y, f, t, sq) => {
+    c.fillStyle = '#000';
+    if (sq) c.fillRect(x - 8 * s, y - 8 * s, 16 * s, 16 * s); else { c.beginPath(); c.arc(x, y, 8.5 * s, 0, 7); c.fill(); }
+    c.fillStyle = f;
+    if (sq) c.fillRect(x - 6.5 * s, y - 6.5 * s, 13 * s, 13 * s); else { c.beginPath(); c.arc(x, y, 7 * s, 0, 7); c.fill(); }
+    c.fillStyle = sq ? '#fff' : '#062';
+    c.font = '700 ' + 10 * s + 'px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(t, x, y + 3.5 * s);
+    c.textAlign = 'left';
+  };
+  if (n) { pin(sx[0], sy[0], '#3ccf6e', 'S'); pin(sx[n - 1], sy[n - 1], '#e5383b', 'M', true); }
+  for (const w of R.w) {
+    const x = X(w.lo), y = Y(w.la);
+    c.fillStyle = '#000';
+    c.beginPath(); c.moveTo(x, y - 9 * s); c.lineTo(x + 9 * s, y); c.lineTo(x, y + 9 * s); c.lineTo(x - 9 * s, y); c.fill();
+    c.fillStyle = '#f28c28';
+    c.beginPath(); c.moveTo(x, y - 6.5 * s); c.lineTo(x + 6.5 * s, y); c.lineTo(x, y + 6.5 * s); c.lineTo(x - 6.5 * s, y); c.fill();
+    if (w.name) {
+      c.font = '600 ' + 12 * s + 'px system-ui, sans-serif';
+      c.lineWidth = 3 * s; c.strokeStyle = 'rgba(0,0,0,.8)'; c.fillStyle = '#ffd29a';
+      c.strokeText(w.name, x + 11 * s, y + 4 * s); c.fillText(w.name, x + 11 * s, y + 4 * s);
+    }
+  }
+  if (opt.mark != null && opt.mark >= 0 && opt.mark < n) {
+    const i = opt.mark, x = opt.mx != null ? opt.mx : sx[i], y = opt.my != null ? opt.my : sy[i];
+    c.beginPath(); c.arc(x, y, 9 * s, 0, 7); c.fillStyle = 'rgba(25,163,163,.35)'; c.fill();
+    c.beginPath(); c.arc(x, y, 5.5 * s, 0, 7); c.fillStyle = '#fff'; c.fill();
+    c.lineWidth = 2.5 * s; c.strokeStyle = '#19a3a3'; c.stroke();
+  }
+}
+function mkView(la, lo, mpp, w, h) { return { la, lo, mpp, w, h, ky: 111132 / mpp, kx: 111320 * Math.cos(rad(la)) / mpp }; }
+function fitView(R, w, h, pad) {
+  const [la0, la1, lo0, lo1] = R.bb, la = (la0 + la1) / 2, lo = (lo0 + lo1) / 2;
+  const dn = Math.max(30, (la1 - la0) * 111132), de = Math.max(30, (lo1 - lo0) * 111320 * Math.cos(rad(la)));
+  return mkView(la, lo, Math.max(0.5, Math.max(de / (w - 2 * pad), dn / (h - 2 * pad))), w, h);
+}
+
+// ---------- widok na stronie: mapa, wykres, dane
+const tvMap = $('#tvMap'), tvChart = $('#tvChart');
+function tvSize() {
+  const r = tvMap.getBoundingClientRect(), dp = window.devicePixelRatio || 1;
+  tvMap.width = Math.round(r.width * dp); tvMap.height = Math.round(r.height * dp);
+  const q = tvChart.getBoundingClientRect();
+  tvChart.width = Math.round(q.width * dp); tvChart.height = Math.round(q.height * dp);
+  return dp;
+}
+let tvRaf = 0;
+function tvDraw() {
+  if (tvRaf) return;
+  tvRaf = requestAnimationFrame(() => {
+    tvRaf = 0;
+    const R = TR.R, V = TR.view;
+    if (!R || !V) return;
+    const dp = window.devicePixelRatio || 1, c = tvMap.getContext('2d');
+    const Vd = mkView(V.la, V.lo, V.mpp / dp, tvMap.width, tvMap.height);
+    drawBase(c, Vd, { bg: TR.bg, scale: dp });
+    const pl = TR.play;
+    drawRoute(c, Vd, R, { col: TR.col, scale: dp, keep: true, mark: pl ? pl.idx : TR.hover, passed: pl ? pl.idx : null, mx: pl ? pl.x : null, my: pl ? pl.y : null });
+    c.font = 11 * dp + 'px system-ui, sans-serif';
+    c.fillStyle = TR.bg === 'l' ? 'rgba(40,40,40,.75)' : 'rgba(220,230,232,.6)';
+    c.textAlign = 'right';
+    c.fillText(TR.meta && TR.bg !== 'n' ? '© OpenStreetMap contributors · mapa T-Decka' : 'bez mapy', tvMap.width - 8 * dp, tvMap.height - 8 * dp);
+    c.textAlign = 'left';
+    scaleBar(c, Vd, dp, TR.bg === 'l');
+    drawChart(tvChart.getContext('2d'), R, tvChart.width, tvChart.height, dp, pl ? pl.idx : TR.hover);
+    if (TR.meta && TR.bg !== 'n') fetchTiles(Vd).then((n) => { if (n && TR.R) tvDrawLater(); });   // nowe kafle: jeszcze raz
+  });
+}
+let tvLater = 0;
+function tvDrawLater() { clearTimeout(tvLater); tvLater = setTimeout(tvDraw, 60); }
+function scaleBar(c, V, s, day) {
+  const m = 120 * V.mpp, p = 10 ** Math.floor(Math.log10(m)), k = m / p, nice = (k < 1.5 ? 1 : k < 3.5 ? 2 : k < 7.5 ? 5 : 10) * p, px = nice / V.mpp;
+  const x0 = 12 * s, y0 = V.h - 14 * s;
+  c.strokeStyle = day ? '#222' : '#e3eced'; c.lineWidth = 2 * s;
+  c.beginPath(); c.moveTo(x0, y0 - 5 * s); c.lineTo(x0, y0); c.lineTo(x0 + px, y0); c.lineTo(x0 + px, y0 - 5 * s); c.stroke();
+  c.fillStyle = day ? '#222' : '#e3eced'; c.font = 11 * s + 'px system-ui, sans-serif';
+  c.fillText(nice >= 1000 ? nice / 1000 + ' km' : nice + ' m', x0 + px + 6 * s, y0);
+}
+function drawChart(c, R, W, H, s, mark) {      // predkosc (pole w kolorach) + wysokosc (linia) wg dystansu
+  c.fillStyle = '#10181b'; c.fillRect(0, 0, W, H);
+  if (!R.p.length || R.dist <= 0) return;
+  const L = 44 * s, Rr = 44 * s, T = 10 * s, B = 22 * s, w = W - L - Rr, h = H - T - B;
+  const vs = R.vscale * 1.2, P = R.p;
+  const xOf = (d) => L + d / R.dist * w;
+  c.strokeStyle = 'rgba(143,164,168,.15)'; c.lineWidth = 1;
+  c.fillStyle = '#8fa4a8'; c.font = 10 * s + 'px system-ui, sans-serif';
+  for (let k = 0; k <= 4; k++) {
+    const y = T + h - h * k / 4;
+    c.beginPath(); c.moveTo(L, y); c.lineTo(L + w, y); c.stroke();
+    c.fillText(Math.round(vs * k / 4) + '', 6 * s, y + 3 * s);
+  }
+  c.fillText('km/h', 6 * s, T + 9 * s);
+  for (let k = 0; k <= 5; k++) c.fillText(fKm(R.dist * k / 5), xOf(R.dist * k / 5) - 12 * s, H - 6 * s);
+  const step = Math.max(1, Math.floor(P.length / (w / 1.5)));
+  for (let i = step; i < P.length; i += step) {
+    const p = P[i];
+    if (p.spd == null) continue;
+    const x0 = xOf(R.cd[i - step]), x1 = xOf(R.cd[i]), y = T + h - Math.min(1, p.spd / vs) * h;
+    c.fillStyle = palC(p.spd / R.vscale);
+    c.fillRect(x0, y, Math.max(1, x1 - x0 + 0.6), T + h - y);
+  }
+  if (R.aMin != null && R.aMax > R.aMin) {
+    const ar = R.aMax - R.aMin;
+    c.beginPath();
+    let first = true;
+    for (let i = 0; i < P.length; i += step) {
+      if (P[i].alt == null) continue;
+      const x = xOf(R.cd[i]), y = T + h - 3 * s - (P[i].alt - R.aMin) / ar * (h - 6 * s);
+      if (first) { c.moveTo(x, y); first = false; } else c.lineTo(x, y);
+    }
+    c.strokeStyle = '#fff'; c.lineWidth = 1.6 * s; c.stroke();
+    c.fillStyle = '#e3eced';
+    c.fillText(Math.round(R.aMax) + ' m', L + w + 6 * s, T + 9 * s);
+    c.fillText(Math.round(R.aMin) + ' m', L + w + 6 * s, T + h);
+  }
+  if (mark != null && mark >= 0 && mark < P.length) {
+    const x = xOf(R.cd[mark]);
+    c.strokeStyle = '#19a3a3'; c.lineWidth = 2 * s;
+    c.beginPath(); c.moveTo(x, T); c.lineTo(x, T + h); c.stroke();
+  }
+}
+function ptInfo(i) {                           // wszystkie dane punktu (dymek / panel)
+  const R = TR.R, P = R.p[i];
+  if (!P) return '';
+  const rows = [['Punkt', (i + 1) + ' z ' + R.p.length]];
+  if (P.t) rows.push(['Czas', fDate(P.t) + ' ' + fTime(P.t)]);
+  if (P.t && R.t0) rows.push(['Od startu', fDur(P.t - R.t0)]);
+  rows.push(['Dystans', fKm(R.cd[i])]);
+  rows.push(['Prędkość', P.spd == null ? '-' : fN(P.spd, 1) + ' km/h' + (R.spdSrc === 4 ? ' (liczona)' : '')]);
+  if (P.crs != null) rows.push(['Kurs', Math.round(P.crs) + '°']);
+  if (P.alt != null) rows.push(['Wysokość', Math.round(P.alt) + ' m']);
+  rows.push(['Pozycja', P.la.toFixed(6) + ', ' + P.lo.toFixed(6)]);
+  R.ex.forEach((nm, k) => { if (P.ex[k] != null) rows.push([nm, String(+P.ex[k].toFixed(3)).replace('.', ',')]); });
+  return rows.map((r) => '<div><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>').join('');
+}
+function tvShowInfo(i) { $('#tvInfo').innerHTML = i >= 0 ? ptInfo(i) : '<div class="small">Najedź na trasę albo wykres - pokażę wszystkie dane punktu.</div>'; }
+function nearestScreen(x, y) {
+  const sx = TR.sx, sy = TR.sy;
+  if (!sx) return -1;
+  let best = -1, bd = 196 * (window.devicePixelRatio || 1) ** 2;
+  for (let i = 0; i < sx.length; i++) { const dx = sx[i] - x, dy = sy[i] - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+function tvStats(R) {
+  const tiles = [['Dystans', fKm(R.dist)], ['Czas', R.dur ? fDur(R.dur) : '-'], ['W ruchu', R.moving ? fDur(R.moving) : '-'],
+    ['Śr. prędkość', R.vavg ? fN(R.vavg, 1) + ' km/h' : '-'], ['Śr. w ruchu', R.vmov ? fN(R.vmov, 1) + ' km/h' : '-'],
+    ['Max prędkość', R.vmax ? Math.round(R.vmax) + ' km/h' : '-'], ['Wysokość', R.aMin != null ? Math.round(R.aMin) + ' – ' + Math.round(R.aMax) + ' m' : '-'],
+    ['Podjazdy / zjazdy', R.aMin != null ? '+' + Math.round(R.up) + ' / −' + Math.round(R.down) + ' m' : '-'], ['Punkty', R.p.length + (R.w.length ? ' + ' + R.w.length + ' nazwanych' : '')],
+    ['Start', R.t0 ? fDate(R.t0) + ' ' + fTime(R.t0, false) : '-'], ['Koniec', R.t1 ? fDate(R.t1) + ' ' + fTime(R.t1, false) : '-']];
+  const src = ['brak prędkości w pliku', 'prędkość z pliku (km/h)', 'prędkość z pliku (m/s, przeliczona)', 'prędkość z pliku (węzły, przeliczona)', 'prędkość liczona z punktów'][R.spdSrc];
+  $('#tvStats').innerHTML = tiles.map((t) => '<div class="tvt"><span>' + t[0] + '</span><b>' + esc(t[1]) + '</b></div>').join('') +
+    '<div class="tvsrc">' + esc(src) + ' · dane w pliku: ' + esc(['prędkość', 'kurs', 'wysokość'].filter((x, k) => R.p.some((P) => [P.spd, P.crs, P.alt][k] != null)).concat(R.ex).join(', ') || 'tylko pozycje') + '</div>';
+  const leg = $('#tvLeg');
+  leg.innerHTML = TR.col === 'c' ? '' : '<span>' + (TR.col === 'a' ? (R.aMin != null ? Math.round(R.aMin) + ' m' : '') : '0') + '</span><i></i><span>' +
+    (TR.col === 'a' ? (R.aMax != null ? Math.round(R.aMax) + ' m' : '') : Math.round(R.vscale) + ' km/h') + '</span>';
+}
+function tvTable(R) {
+  const head = ['#', 'czas', 'szer.', 'dł.', 'wys. [m]', 'prędkość [km/h]', 'kurs [°]', 'dystans [m]'].concat(R.ex);
+  const max = Math.min(R.p.length, 600);
+  let h = '<table><tr>' + head.map((x) => '<th>' + esc(x) + '</th>').join('') + '</tr>';
+  for (let i = 0; i < max; i++) {
+    const P = R.p[i];
+    h += '<tr' + (P.seg && i ? ' class="seg"' : '') + '><td>' + (i + 1) + '</td><td>' + (P.t ? fDate(P.t) + ' ' + fTime(P.t) : '') + '</td><td>' + P.la.toFixed(6) + '</td><td>' + P.lo.toFixed(6) +
+      '</td><td>' + (P.alt == null ? '' : Math.round(P.alt)) + '</td><td>' + (P.spd == null ? '' : fN(P.spd, 1)) + '</td><td>' + (P.crs == null ? '' : Math.round(P.crs)) +
+      '</td><td>' + Math.round(R.cd[i]) + '</td>' + R.ex.map((nm, k) => '<td>' + (P.ex[k] == null ? '' : String(+P.ex[k].toFixed(3)).replace('.', ',')) + '</td>').join('') + '</tr>';
+  }
+  $('#tvTable').innerHTML = h + '</table>' + (R.p.length > max ? '<div class="small">Pokazane ' + max + ' z ' + R.p.length + ' punktów - całość w CSV.</div>' : '');
+  $('#tvWpt').innerHTML = R.w.length ? '<h4>Punkty z nazwą</h4>' + R.w.map((w) => '<div class="wrow"><span class="nm">' + esc(w.name || 'punkt') + '</span><span class="tg">' +
+    esc((w.t ? fDate(w.t) + ' ' + fTime(w.t) + ' · ' : '') + w.la.toFixed(5) + ', ' + w.lo.toFixed(5)) + '</span></div>' + (w.desc ? '<div class="small" style="margin:0 0 6px">' + esc(w.desc) + '</div>' : '')).join('') : '';
+}
+function tvOpen(R, src) {
+  TR.R = trPrep(R);
+  TR.src = src;
+  TR.hover = -1;
+  tvStop();
+  $('#tv').hidden = false;
+  $('#tvTitle').textContent = R.name || 'Trasa';
+  $('#tvSub').textContent = (R.t0 ? fDate(R.t0) + ' ' + fTime(R.t0, false) + ' – ' + fTime(R.t1, false) + ' · ' : '') + fKm(R.dist) +
+    (src && src.kind === 'plik' ? ' · plik z komputera' : (src && src.kind === 'slad' ? ' · przejazd z mojego śladu (T-Deck)' : ' · zapisana w T-Decku'));
+  $('#tvUp').hidden = !(src && src.kind === 'plik');
+  $('#tvKml').hidden = !(src && src.id);
+  tvSize();
+  const r = tvMap.getBoundingClientRect();
+  TR.view = fitView(TR.R, r.width, r.height, 30);
+  tvStats(TR.R);
+  tvTable(TR.R);
+  tvShowInfo(-1);
+  trMeta().then(tvDraw);
+  tvDraw();
+  $('#tv').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// interakcja: przeciaganie, kolko, dwa palce, najechanie
+const ptrs = new Map();
+tvMap.addEventListener('pointerdown', (e) => { tvMap.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); TR.drag = { x: e.offsetX, y: e.offsetY, v: TR.view, d: 0 }; });
+tvMap.addEventListener('pointerup', (e) => { ptrs.delete(e.pointerId); if (!ptrs.size) TR.drag = null; });
+tvMap.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); TR.drag = null; });
+tvMap.addEventListener('pointermove', (e) => {
+  if (!TR.R) return;
+  const dp = window.devicePixelRatio || 1;
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (ptrs.size === 2 && TR.drag) {            // dwa palce: zoom
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (!TR.drag.d) TR.drag.d = d; else { const v = TR.drag.v; TR.view = mkView(v.la, v.lo, Math.max(0.25, v.mpp * TR.drag.d / d), v.w, v.h); tvDraw(); }
+    return;
+  }
+  if (TR.drag && ptrs.size === 1) {
+    const v = TR.drag.v, dx = e.offsetX - TR.drag.x, dy = e.offsetY - TR.drag.y;
+    TR.view = mkView(v.la + dy / v.ky, v.lo - dx / v.kx, v.mpp, v.w, v.h);
+    tvDraw();
+    return;
+  }
+  const i = nearestScreen(e.offsetX * dp, e.offsetY * dp);
+  if (i !== TR.hover) { TR.hover = i; tvShowInfo(i); tvDraw(); }
+});
+tvMap.addEventListener('wheel', (e) => {
+  if (!TR.view) return;
+  e.preventDefault();
+  const v = TR.view, f = Math.exp(e.deltaY * 0.0015), mpp = Math.min(8000, Math.max(0.25, v.mpp * f));
+  const la = v.la - (e.offsetY - v.h / 2) / v.ky, lo = v.lo + (e.offsetX - v.w / 2) / v.kx;   // punkt pod myszka zostaje
+  const n = mkView(la, lo, mpp, v.w, v.h);
+  TR.view = mkView(la + (e.offsetY - v.h / 2) / n.ky, lo - (e.offsetX - v.w / 2) / n.kx, mpp, v.w, v.h);
+  tvDraw();
+}, { passive: false });
+tvChart.addEventListener('pointermove', (e) => {
+  const R = TR.R;
+  if (!R || R.dist <= 0) return;
+  const dp = window.devicePixelRatio || 1, L = 44, w = tvChart.width / dp - 88, d = (e.offsetX - L) / w * R.dist;
+  let lo = 0, hi = R.p.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (R.cd[m] < d) lo = m + 1; else hi = m; }
+  if (lo !== TR.hover) { TR.hover = lo; tvShowInfo(lo); tvDraw(); }
+});
+window.addEventListener('resize', () => { if (TR.R && !$('#tv').hidden) { tvSize(); const r = tvMap.getBoundingClientRect(); TR.view = mkView(TR.view.la, TR.view.lo, TR.view.mpp, r.width, r.height); tvDraw(); } });
+
+// odtwarzanie w przegladarce (jak na T-Decku: postoje > 60 s skrocone)
+function tvStop() { if (TR.play) cancelAnimationFrame(TR.play.raf); TR.play = null; $('#tvPlay').textContent = '▶ Odtwórz'; }
+function tvPlayStep(ts) {
+  const pl = TR.play, R = TR.R;
+  if (!pl || !R) return;
+  if (pl.last) pl.pb += (ts - pl.last) / 1000 * +$('#tvMult').value;
+  pl.last = ts;
+  const n = R.p.length;
+  if (pl.pb >= R.pb[n - 1]) { pl.pb = R.pb[n - 1]; }
+  while (pl.idx + 1 < n && R.pb[pl.idx + 1] <= pl.pb) pl.idx++;
+  const i = pl.idx, j = Math.min(n - 1, i + 1), f = j > i && !R.p[j].seg ? Math.min(1, (pl.pb - R.pb[i]) / (R.pb[j] - R.pb[i])) : 0;
+  const dp = window.devicePixelRatio || 1, V = TR.view;
+  const la = R.p[i].la + (R.p[j].la - R.p[i].la) * f, lo = R.p[i].lo + (R.p[j].lo - R.p[i].lo) * f;
+  const x = (V.w / 2 + (lo - V.lo) * V.kx) * dp, y = (V.h / 2 - (la - V.la) * V.ky) * dp;
+  if (x < 40 * dp || y < 40 * dp || x > (V.w - 40) * dp || y > (V.h - 40) * dp) TR.view = mkView(la, lo, V.mpp, V.w, V.h);   // znacznik poza ekranem: mapa za nim
+  pl.x = (TR.view.w / 2 + (lo - TR.view.lo) * TR.view.kx) * dp;
+  pl.y = (TR.view.h / 2 - (la - TR.view.la) * TR.view.ky) * dp;
+  tvShowInfo(i);
+  tvDraw();
+  if (pl.pb >= R.pb[n - 1]) { $('#tvPlay').textContent = '↺ Od początku'; TR.play.end = true; return; }
+  pl.raf = requestAnimationFrame(tvPlayStep);
+}
+$('#tvPlay').addEventListener('click', () => {
+  if (!TR.R) return;
+  if (TR.play && !TR.play.end) { tvStop(); return; }
+  TR.play = { pb: 0, idx: 0, last: 0, raf: 0 };
+  $('#tvPlay').textContent = '⏸ Pauza';
+  TR.play.raf = requestAnimationFrame(tvPlayStep);
+});
+$('#tvColor').addEventListener('change', (e) => { TR.col = e.target.value; tvStats(TR.R); tvDraw(); });
+$('#tvBg').addEventListener('change', (e) => { TR.bg = e.target.value; tvDraw(); });
+$('#tvFit').addEventListener('click', () => { const r = tvMap.getBoundingClientRect(); TR.view = fitView(TR.R, r.width, r.height, 30); tvDraw(); });
+$('#tvClose').addEventListener('click', () => { tvStop(); $('#tv').hidden = true; TR.R = null; });
+$('#tvKml').addEventListener('click', () => {
+  if (!TR.src || !TR.src.id) return;
+  const a = document.createElement('a');
+  a.href = '/trasa.kml?id=' + encodeURIComponent(TR.src.id) + '&n=' + encodeURIComponent(fileBase(TR.R) + '.kml');
+  a.download = fileBase(TR.R) + '.kml';
+  document.body.appendChild(a); a.click(); a.remove();
+});
+$('#tvUp').addEventListener('click', () => { if (TR.src && TR.src.file) trUpload(TR.src.file); });
+$('#tvCsv').addEventListener('click', () => {
+  const R = TR.R;
+  if (!R) return;
+  const head = ['czas_utc', 'szerokosc', 'dlugosc', 'wysokosc_m', 'predkosc_kmh', 'kurs_st', 'dystans_m', 'odcinek'].concat(R.ex);
+  const lines = [head.join(';')];
+  R.p.forEach((P, i) => lines.push([P.t ? new Date(P.t * 1000).toISOString() : '', P.la.toFixed(6), P.lo.toFixed(6), P.alt == null ? '' : Math.round(P.alt),
+    P.spd == null ? '' : P.spd.toFixed(1), P.crs == null ? '' : Math.round(P.crs), Math.round(R.cd[i]), P.seg ? 1 : 0].concat(R.ex.map((n, k) => P.ex[k] == null ? '' : P.ex[k])).join(';')));
+  saveBlob(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), fileBase(R) + '.csv');
+});
+function fileBase(R) {
+  const d = R.t0 ? new Date(R.t0 * 1000) : new Date();
+  return (upSafeName(R.name || 'trasa') || 'trasa').slice(0, 30) + '_' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes());
+}
+function saveBlob(b, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+
+// ---------- obraz PNG ("fajne zdjecia"): mapa T-Decka z trasa, tytul, statystyka, legenda, wykres
+$('#tvSave').addEventListener('click', async () => {
+  const R = TR.R;
+  if (!R) return;
+  const [W, H] = $('#tvSize').value.split('x').map(Number), s = Math.min(W, H) / 1080;
+  const btn = $('#tvSave');
+  btn.disabled = true; btn.textContent = 'rysuję...';
+  try {
+    const cv2 = document.createElement('canvas');
+    cv2.width = W; cv2.height = H;
+    const c = cv2.getContext('2d');
+    const portrait = H > W, chartH = Math.round((portrait ? 0.16 : 0.2) * H), mapH = H - chartH;
+    const V = fitView(R, W, mapH, Math.round((portrait ? 150 : 120) * s));
+    if (TR.meta && TR.bg !== 'n') await tilesReady(V);
+    drawBase(c, V, { bg: TR.bg, scale: s * 1.3 });
+    drawRoute(c, V, R, { col: TR.col, scale: s * 1.4 });
+    const day = TR.bg === 'l';
+    // tytul
+    const box = (x, y, w, h) => { c.fillStyle = day ? 'rgba(255,255,255,.86)' : 'rgba(13,18,20,.82)'; c.beginPath(); c.roundRect(x, y, w, h, 18 * s); c.fill(); };
+    c.font = '700 ' + 46 * s + 'px system-ui, sans-serif';
+    const title = R.name || 'Trasa', tw = Math.min(W - 80 * s, c.measureText(title).width + 60 * s);
+    box(32 * s, 32 * s, tw, 130 * s);
+    c.fillStyle = day ? '#0d1214' : '#fff';
+    c.fillText(title, 60 * s, 92 * s, tw - 56 * s);
+    c.font = 26 * s + 'px system-ui, sans-serif';
+    c.fillStyle = day ? '#33464a' : '#8fd6d6';
+    c.fillText((R.t0 ? fDate(R.t0) + '  ' + fTime(R.t0, false) + ' – ' + fTime(R.t1, false) : 'bez czasu') + '   ' + fKm(R.dist), 60 * s, 136 * s, tw - 56 * s);
+    // statystyka
+    const st = [['dystans', fKm(R.dist)], ['czas', R.dur ? fDur(R.dur) : '-'], ['w ruchu', R.moving ? fDur(R.moving) : '-'], ['śr. w ruchu', R.vmov ? fN(R.vmov, 1) + ' km/h' : '-'],
+      ['max', R.vmax ? Math.round(R.vmax) + ' km/h' : '-'], ['wysokość', R.aMin != null ? Math.round(R.aMin) + '–' + Math.round(R.aMax) + ' m' : '-'], ['podjazdy', R.aMin != null ? '+' + Math.round(R.up) + ' m' : '-']];
+    const cw = 236 * s, ch = 84 * s, cols = portrait ? 2 : 1, rows = Math.ceil(st.length / cols);
+    const bx = W - cols * cw - 40 * s, by = portrait ? 190 * s : 32 * s;
+    box(bx, by, cols * cw + 8 * s, rows * ch + 16 * s);
+    st.forEach((t, k) => {
+      const x = bx + 24 * s + (k % cols) * cw, y = by + 40 * s + Math.floor(k / cols) * ch;
+      c.font = 20 * s + 'px system-ui, sans-serif'; c.fillStyle = day ? '#4d6266' : '#8fa4a8'; c.fillText(t[0], x, y);
+      c.font = '700 ' + 32 * s + 'px system-ui, sans-serif'; c.fillStyle = day ? '#0d1214' : '#fff'; c.fillText(t[1], x, y + 36 * s);
+    });
+    // legenda
+    if (TR.col !== 'c') {
+      const lw = 420 * s, lx = 40 * s, ly = mapH - 70 * s;
+      box(lx - 10 * s, ly - 44 * s, lw + 140 * s, 80 * s);
+      for (let x = 0; x < lw; x++) { c.fillStyle = palC(x / lw); c.fillRect(lx + x, ly, 1.5, 20 * s); }
+      c.font = 22 * s + 'px system-ui, sans-serif'; c.fillStyle = day ? '#0d1214' : '#fff';
+      c.fillText(TR.col === 'a' ? 'wysokość' : 'prędkość', lx, ly - 12 * s);
+      c.fillText(TR.col === 'a' ? Math.round(R.aMin || 0) + ' m' : '0', lx, ly + 46 * s);
+      c.textAlign = 'right';
+      c.fillText(TR.col === 'a' ? Math.round(R.aMax || 0) + ' m' : Math.round(R.vscale) + ' km/h', lx + lw, ly + 46 * s);
+      c.textAlign = 'left';
+    }
+    // wykres na dole
+    const cc = document.createElement('canvas');
+    cc.width = W; cc.height = chartH;
+    drawChart(cc.getContext('2d'), R, W, chartH, s * 1.6, null);
+    c.drawImage(cc, 0, mapH);
+    c.font = 18 * s + 'px system-ui, sans-serif';
+    c.fillStyle = day ? 'rgba(30,30,30,.7)' : 'rgba(220,230,232,.65)';
+    c.textAlign = 'right';
+    c.fillText((TR.meta && TR.bg !== 'n' ? '© OpenStreetMap contributors · ' : '') + 'LoRa APRS Tracker · T-Deck', W - 24 * s, mapH - 16 * s);
+    c.textAlign = 'left';
+    cv2.toBlob((b) => saveBlob(b, fileBase(R) + '_' + W + 'x' + H + '.png'), 'image/png');
+  } catch (e) { alert('Nie udało się narysować obrazu: ' + e); }
+  btn.disabled = false; btn.textContent = 'Zapisz obraz PNG';
+});
+
+// ---------- lista tras z T-Decka, wysylanie KML
+function trMsg(t) { $('#trMsg').textContent = t; }
+function trLoad() {
+  if (location.protocol === 'file:') { trMsg('tryb pokazowy - lista tras z T-Decka po połączeniu; plik KML z komputera można otworzyć zawsze'); return; }
+  trMsg('wczytuję listę tras...');
+  fetch('/trasy').then((r) => r.json()).then((j) => {
+    TR.list = j.lista;
+    const box = $('#trList');
+    box.textContent = '';
+    for (const e of j.lista) {
+      const row = document.createElement('div');
+      row.className = 'wrow trow';
+      const when = e.t0 && !e.rel ? fDate(e.t0) + ' ' + fTime(e.t0, false) : 'bez daty';
+      const len = e.t1 > e.t0 ? ' · ' + fDur(e.t1 - e.t0) : '';
+      row.innerHTML = '<span class="tdot ' + (e.typ === 'zapisana' ? 'z' : 's') + '"></span><span class="nm">' + esc(e.typ === 'zapisana' ? e.nazwa : 'Przejazd ze śladu') + '</span>' +
+        '<span class="tg">' + esc(when + ' · ' + fKm(e.m) + len + ' · ' + e.n + ' pkt') + '</span>' +
+        '<button class="btn sm" data-tshow="' + esc(e.id) + '">Pokaż</button>' +
+        '<a class="btn sm" href="/trasa.kml?id=' + encodeURIComponent(e.id) + '" download>KML</a>' +
+        (e.typ === 'zapisana' ? '' : '<button class="btn sm" data-tsave="' + esc(e.id) + '">Zapisz</button>') +
+        '<button class="btn del" data-tdel="' + esc(e.id) + '">usuń</button>';
+      box.appendChild(row);
+    }
+    if (!j.lista.length) box.innerHTML = '<div class="small">Brak tras. Przejazdy pojawiają się same z mojego śladu GPS; na T-Decku: mapa → R → N = nagrywanie.</div>';
+    trMsg('wolne w T-Decku: ' + Math.round(j.wolne / 1024) + ' KB' + (j.rec ? ' · T-Deck NAGRYWA trasę (REC)' : ''));
+  }).catch((e) => trMsg('błąd listy tras: ' + e));
+}
+async function trShow(id) {
+  trMsg('pobieram trasę z T-Decka...');
+  try {
+    const r = await fetch('/trasa.kml?id=' + encodeURIComponent(id));
+    if (!r.ok) throw new Error(await r.text());
+    const R = kmlParse(await r.text());
+    const e = TR.list.find((x) => x.id === id);
+    if (e && e.typ === 'zapisana' && e.nazwa) R.name = e.nazwa;
+    tvOpen(R, { kind: e && e.typ === 'slad' ? 'slad' : 'tdeck', id });
+    trMsg('');
+  } catch (e) { trMsg('błąd: ' + e.message); }
+}
+async function trUpload(fl) {
+  try {
+    trMsg('czytam plik...');
+    const text = await fileText(fl);
+    try { kmlParse(text); } catch (e) { trMsg('To nie wygląda na dobry KML: ' + e.message + ' - wysyłam mimo to, T-Deck sprawdzi sam.'); }
+    trMsg('wysyłam do T-Decka (' + Math.round(text.length / 1024) + ' KB)...');
+    const r = await fetch('/kml-upload?n=' + encodeURIComponent(fl.name.replace(/\.km[lz]$/i, '')), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([text]) });
+    const j = await r.json();
+    if (j.blad) { trMsg('T-Deck: ' + j.blad); return; }
+    trMsg('T-Deck dekoduje plik i zapisuje...');
+    for (let k = 0; k < 120; k++) {
+      await new Promise((res) => setTimeout(res, 500));
+      const s = await (await fetch('/kml-stan')).json();
+      if (s.stan === 'ok' || s.stan === 'blad') { trMsg('T-Deck: ' + s.msg); trLoad(); return; }
+    }
+    trMsg('T-Deck nie odpowiedział w 60 s - sprawdź listę (Odśwież)');
+  } catch (e) { trMsg('błąd wysyłania: ' + e.message); }
+}
+document.addEventListener('click', (e) => {
+  const sh = e.target.closest('[data-tshow]');
+  if (sh) { trShow(sh.dataset.tshow); return; }
+  const dl = e.target.closest('[data-tdel]');
+  if (dl) {
+    const en = TR.list.find((x) => x.id === dl.dataset.tdel);
+    const slad = en && en.typ === 'slad';
+    if (!confirm(slad ? 'Usunąć z T-Decka przejazd ' + (en.t0 ? fDate(en.t0) + ' ' + fTime(en.t0, false) : '') + ' (jego punkty śladu)?'
+                      : 'Usunąć z T-Decka trasę "' + (en ? en.nazwa : dl.dataset.tdel) + '"?')) return;
+    fetch('/trasa-usun?id=' + encodeURIComponent(dl.dataset.tdel), { method: 'POST' }).then((r) => r.json()).then(async (j) => {
+      if (!j.ok) { trMsg('T-Deck: ' + j.blad); return; }
+      if (slad) {                               // przejazd: slad zmienia petla T-Decka - czekam na wynik
+        for (let k = 0; k < 30; k++) {
+          await new Promise((res) => setTimeout(res, 400));
+          const s = await (await fetch('/kml-stan')).json();
+          if (s.stan === 'ok' || s.stan === 'blad') { trMsg('T-Deck: ' + s.msg); break; }
+        }
+      } else trMsg('usunięta');
+      trLoad();
+    });
+    return;
+  }
+  const sv = e.target.closest('[data-tsave]');
+  if (sv) {
+    const en = TR.list.find((x) => x.id === sv.dataset.tsave);
+    const n = prompt('Nazwa trasy w T-Decku:', en && en.t0 ? 'Przejazd ' + fDate(en.t0) + ' ' + fTime(en.t0, false) : 'Przejazd');
+    if (n == null) return;
+    fetch('/trasa-zapisz?id=' + encodeURIComponent(sv.dataset.tsave) + '&n=' + encodeURIComponent(n), { method: 'POST' }).then((r) => r.json()).then(async (j) => {
+      if (j.blad) { trMsg('T-Deck: ' + j.blad); return; }
+      for (let k = 0; k < 60; k++) {
+        await new Promise((res) => setTimeout(res, 500));
+        const s = await (await fetch('/kml-stan')).json();
+        if (s.stan === 'ok' || s.stan === 'blad') { trMsg('T-Deck: ' + s.msg); trLoad(); return; }
+      }
+    });
+  }
+});
+$('#trReload').addEventListener('click', trLoad);
+$('#trOpen').addEventListener('change', async (e) => {
+  const fl = e.target.files[0];
+  e.target.value = '';
+  if (!fl) return;
+  try { const R = kmlParse(await fileText(fl)); tvOpen(R, { kind: 'plik', file: fl }); trMsg(''); }
+  catch (er) { trMsg('Nie mogę odczytać ' + fl.name + ': ' + er.message); }
+});
+$('#trUp').addEventListener('change', (e) => { const fl = e.target.files[0]; e.target.value = ''; if (fl) trUpload(fl); });
+document.querySelector('nav [data-tab="pliki"]').addEventListener('click', () => { if (!TR.list.length) trLoad(); });
+if (location.hash.startsWith('#trasa=')) {     // odnosnik do trasy: zakladka Pliki i podglad
+  document.querySelector('nav [data-tab="pliki"]').click();
+  setTimeout(() => trShow(decodeURIComponent(location.hash.slice(7))), 300);
+}
+
+// ---------- tryb pokazowy (plik z dysku)
+const I_MAIN = [' M mapa APRS     W widmo         P POCSAG', ' V glos Codec2   T dekoder ISM   G GPS info', ' R Radio70 FM    S SSTV obrazy   E MESH',
+  ' Z SATELITY      J gra Wyscigi   L latarka', ' K podsw. klaw.  B blokada klaw. I ta strona', ' A APRS 2m       U Radio 2m RX   N stacje LoRa', ' D/ENTER = menu'];
+const I_MAP = ['KLAWISZE: Z oddal  X przybliz  WASD/kulka przesun', ' C srodek na mnie   B/N poprzednia/nastepna stacja', ' (opis u gory)  ENTER = wszystko o wybranej stacji',
+  ' H/J kontrast mapy slabiej/mocniej (co 5%), T tryb', ' dzienny/nocny  K czysc moje dane (pyta)  Q wyjscie'];
+const I_APRS2 = ['P pakiety (surowe TNC2), T wiadomosci (* = nowa do', ' znaku T-Decka, sygnal + napis), ENTER = calosc.', 'M mapa stacji 2 m (romby), ENTER = szczegoly',
+  ' wybranej (B/N wybor), Z/X zoom.', 'V widok, H/J glosnik, A/D SQL (A wyzej), K czysc, Q.'];
+const DEMO = {
+  'Ekran główny': { l: [], p: [['EKRAN GLOWNY - INFO 1/2', I_MAIN]], bar: 0 },
+  'APRS 2m - lista stacji': { l: ['W/S ENT szczeg. M mapa O sort F/C czest. R zrodlo', 'V/L/P/T H/J glosnik 1 A/D SQL -120 K czysc Q'], p: [['APRS 2m - INFO', I_APRS2]], bar: 216 },
+  'Radio70': { l: ['SPACJA nadaj  W/S kanal  F MHz  ENT pamieci  I Q', 'X szer T krok H/J gl. E/R mic A/D SQL O/P moc N NR'], p: [], bar: 216 },
+  'Mapa': { l: ['Z/X zoom WASD przesun C ja B/N stacje I info sledze', 'ENTER szczeg. O +2m H/J kontr. T dzien K czysc Q'], p: [['MAPA - INFO', I_MAP]], bar: 216 },
+  'WIDMO - skaner': { l: ['^/v kanal SPACJA pauza A/D SQL Z pomin B pasmo', '>/ENTER miernik  R Radio70  N lista  Q wroc'], p: [], bar: 216 },
+};
+function demoEvent(o) {
+  const s = o.t === 'k' ? 'klawisz ' + keyName('k' + o.k) : o.t === 'j' ? 'kulka ' + ARROWCH[o.d] : o.t === 'b' ? 'klik kulki x' + o.n : o.t === 'tp' ? 'dotyk ' + o.x + ',' + o.y : '';
+  if (s) $('#scr').textContent = 'pokaz: ' + s;
+}
+function demo() {
+  $('#demo').hidden = false;
+  $('#name').textContent = 'SP9TKN-8';
+  $('#scr').textContent = 'tryb pokazowy';
+  $('#bat').textContent = 'bateria 4,05 V';
+  const sel = $('#demoSel');
+  for (const k of Object.keys(DEMO)) sel.add(new Option(k, k));
+  const apply = () => { const d = DEMO[sel.value]; hintLines = d.l; infoPages = d.p; setBar(d.bar); rebuild(); };
+  sel.onchange = apply;
+  sel.value = 'Mapa';
+  const im = new Image();
+  im.onload = () => { demoImg = im; cx.drawImage(im, 0, 0, 320, 240); };   // file:// = bez getImageData (skazone plotno)
+  im.src = 'makieta_ekran.png';
+  apply();
+}
+buildKbd();
+if (location.protocol === 'file:') demo(); else connect();
+</script>
+</body>
+</html>

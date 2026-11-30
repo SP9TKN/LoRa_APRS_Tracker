@@ -20,6 +20,10 @@
 #include <WiFi.h>
 #include "configuration.h"
 #include "web_utils.h"
+#include "webapp_utils.h"            // 22.11: strona WWW w tle (naglowek sam sprawdza HAS_WEBAPP)
+#ifdef HAS_SSTV
+    #include "sstv_utils.h"         // 22.11: zlecenia plikow SSTV w trybie KONFIG
+#endif
 #include "display.h"
 #include "lora_utils.h"
 #include "gps_utils.h"
@@ -49,6 +53,15 @@ namespace WIFI_Utils {
     }
 
     void checkIfWiFiAP() {
+        #ifdef HAS_WEBAPP
+            if (Config.wifiAP.active && Config.beacons[0].callsign != "NOCALL-7") {    // 22.11: strona WWW w tle
+                Config.wifiAP.active = false;           // jednorazowo jak wczesniej
+                Config.writeFile();
+                WEBAPP_Utils::requestStart();           // start w pierwszym przebiegu petli (po setup)
+                WiFi.mode(WIFI_OFF);
+                return;
+            }
+        #endif
         if (Config.wifiAP.active || Config.beacons[0].callsign == "NOCALL-7"){
             if (Config.wifiAP.active) {             // 15.11 (uzytkownik): tryb WWW z menu (3x kulka) jednorazowo -
                 Config.wifiAP.active = false;       // restart albo wylaczenie zasilania wraca do zwyklego trackera
@@ -91,6 +104,9 @@ namespace WIFI_Utils {
                 ReceivedLoRaPacket rx = LoRa_Utils::receivePacket();
                 if (rx.text.length() > 3) WEB_Utils::addReceivedPacket(rx.text.substring(3), rx.rssi, rx.snr);
                 WEB_Utils::serviceBeacon();
+                #ifdef HAS_SSTV
+                    SSTV_Utils::webPoll();      // 22.11: pliki SSTV ze strony (zlecenia - karta tylko z petli)
+                #endif
                 if (WiFi.softAPgetStationNum() > 0) {
                     noClientsTime = 0;
                 } else {

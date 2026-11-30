@@ -1,6 +1,10 @@
-# Instrukcja obsługi — T-Deck Plus LoRa APRS + POCSAG + GŁOS + WIDMO + MAPA + ISM
+# Instrukcja obsługi — T-Deck Plus LoRa APRS + POCSAG + GŁOS + WIDMO + MAPA + ISM + TRASY
 
-> Instrukcja wersji v4 z 16.11.2026. Nowsze tryby (Radio70, SSTV) opisują ich strony INFO — klawisz **I** na każdym ekranie.
+> Instrukcja wersji v4 z 16.11.2026, uzupełniona 30.11.2026 o rozdziały 15–21 (TRASY i KML, nawigacja, MESH, SATELITY,
+> APRS 2 m, aplikacja WWW i NPR, moc LoRa i kulka). Tryby Radio70 i SSTV opisują ich strony INFO — klawisz **I**.
+>
+> **Wydanie z GitHuba (Releases):** plik `TDeck_Plus_SP9TKN_2026-11-30_flash_at_0x0.bin` wgrywa się tak samo jak plik
+> z rozdziału 1 — od adresu 0x0. Kolejne aktualizacje: sam program `..._app_at_0x10000.bin` od adresu 0x10000.
 
 ## Wstęp
 
@@ -713,4 +717,151 @@ WYŚCIG PRZEZ RADIO (2–4 T-Decki z tym programem)
   odpowiada swoim – nikt nie nadaje naraz. Czas nadawania pilnowany poniżej 10 %.
   Auta się zderzają i odbijają (każdy T-Deck odbija swoje auto od auta rywala).
   Zasięg: od pokoju do kilkuset metrów. W czasie gry tracker LoRa APRS stoi.
+```
+
+## 15. TRASY I PLIKI KML (mapa -> R)
+
+```text
+LISTA TRAS
+  pomarańczowa kropka = trasa zapisana w T-Decku (nagranie, zapisany przejazd, plik KML z panelu WWW)
+  zielona kropka      = przejazd z Twojego śladu GPS (nowy przejazd po postoju dłuższym niż 15 min
+                        albo po przerwie w GPS dłuższej niż 1 km)
+  W / S (kulka)  wybór          ENTER  szczegóły          M  trasa na mapie
+  O  odtwarzanie                V  nawigacja po trasie    Z  zapisz przejazd na stałe (nazwa)
+  N  nagrywanie: start (czerwone REC z czasem) / stop i zapis z nazwą
+  K  usuń zaznaczoną trasę albo przejazd – z pytaniem (ENTER = tak, Backspace = nie);
+     przy przejeździe znikają tylko jego punkty śladu i kropki jego ramek, reszta śladu zostaje
+  I  INFO          Q  powrót do mapy
+
+SZCZEGÓŁY
+  data i godziny, czas całkowity i w ruchu, dystans, prędkość średnia / w ruchu / max, wysokość
+  min–max, podjazdy i zjazdy, jakie dane są w pliku; wykres: słupki = prędkość (kolory jak na
+  mapie), biała linia = wysokość. B / N = poprzednia / następna trasa, Q = lista.
+
+NAGRYWANIE
+  N na liście zaczyna nagrywanie – punkty zbiera Twój ślad GPS (co ok. 10 m ruchu). Drugie N
+  kończy: nazwa jest podpowiedziana (data i godzina), możesz ją zmienić, ENTER zapisuje.
+  Backspace na pustej nazwie = nie zapisuj.
+
+PLIKI KML
+  Wysyłasz je z panelu WWW (rozdz. 17). T-Deck sam odczytuje: ślady gx:Track z czasem, wysokością
+  i wszystkimi tablicami danych (prędkość, kurs, satelity, HDOP, tętno...), linie bez czasu,
+  punkty z nazwą i opisem, foldery. Jednostkę prędkości rozpoznaje sam (km/h, m/s, węzły). Trasa
+  zajmuje ok. 11 bajtów na punkt; bardzo długa (ponad ok. 180 KB) jest upraszczana. Nazwy na
+  ekranie T-Decka są bez polskich liter (czcionka), w panelu WWW pełne.
+
+TRASA NA MAPIE (M)
+  Kolor = prędkość (fiolet wolno ... czerwony szybko, skala na dole), S = start, M = meta,
+  romb = punkt z nazwą. Z / X zoom, WASD przesuwanie, O odtwarzanie, V nawigacja, Q powrót.
+```
+
+## 16. NAWIGACJA 2D I ODTWARZANIE TRASY
+
+```text
+ODTWARZANIE (TRASY -> O)
+  Znacznik jedzie po trasie w rytmie zapisanego czasu. U góry: prędkość, godzina i data, kurs
+  i wysokość z tego punktu trasy. Przejechana część w kolorach prędkości, reszta przygaszona.
+  ENTER (albo SPACJA)  pauza / dalej; na końcu = od początku
+  Y / U                wolniej / szybciej (x1, x2, x5, x10, x20, x50, x100, x200)
+  A / D (kulka ←/→)    minuta wstecz / dalej (przy x50 i szybciej 5 minut)
+  Z / X (kulka ↑/↓)    oddal / przybliż
+  P                    północ u góry / adaptacyjna północ (zapamiętane)
+  Q                    koniec (powrót do szczegółów trasy)
+  Postoje dłuższe niż minuta są skracane do 2 s (godzina u góry przeskakuje).
+
+NAWIGACJA NA ŻYWO (mapa -> V, albo TRASY -> V po wybranej trasie)
+  Mapa za Tobą (potrzebny fix GPS). U góry jak przy odtwarzaniu, na dole dystans i czas od
+  włączenia oraz największa prędkość; po trasie: ile zostało do końca i jak daleko jesteś od
+  trasy („poza trasą” od 100 m). Twój ślad GPS (limonka) widać za strzałką.
+
+PÓŁNOC U GÓRY / ADAPTACYJNA (P)
+  Adaptacyjna: mapa płynnie obraca się za kierunkiem jazdy (od 5 km/h), strzałka zawsze do góry,
+  znacznik niżej, żeby widzieć więcej drogi przed sobą; na postoju zostaje ostatni kierunek.
+  Kompas w prawym górnym rogu: czerwony grot = północ. Napisy miejscowości zostają poziomo.
+```
+
+## 17. PANEL WWW: TRASY I KML (Pliki -> Trasy i pliki KML)
+
+```text
+  Lista tras z T-Decka: Pokaż (podgląd), KML (pobranie pliku), Zapisz (przejazd -> trasa na stałe),
+  usuń. Wyślij KML do T-Decka: plik z komputera albo telefonu (też .kmz) – T-Deck sam go odczytuje
+  i zapisuje jako trasę (komunikat po kilku sekundach). Otwórz KML z komputera: tylko podgląd,
+  bez wysyłania. Cały ślad GPS (KML): jak dawniej.
+
+PODGLĄD
+  Mapa z pamięci T-Decka (działa bez internetu, także w sieci T-Decka 192.168.4.1), trasa w kolorach
+  prędkości albo wysokości, kafelki ze statystyką, wykres prędkości i wysokości. Najechanie myszką na
+  trasę albo wykres pokazuje wszystkie dane punktu (czas, prędkość, kurs, wysokość, pozycja, satelity,
+  HDOP, inne pola z pliku). Kółko myszy / dwa palce = zoom, przeciąganie = przesuwanie, Dopasuj,
+  Odtwórz (tempo x10–x300). Wszystkie dane punktów: tabela i plik CSV.
+
+ZAPISZ OBRAZ PNG
+  1920x1080, 1080x1080 (kwadrat), 1080x1920 (telefon) albo 3840x2160: mapa z kolorową trasą, tytuł,
+  data, statystyka, legenda i wykres – gotowe do wysłania. Kolor i tło (mapa ciemna / jasna / bez
+  mapy) jak w podglądzie.
+  Gdy Chrome zablokuje pobieranie z adresu http: chrome://flags/#unsafely-treat-insecure-origin-as-secure
+  i dopisz adres T-Decka.
+```
+
+## 18. MESH – Meshtastic i MeshCore (E)
+
+```text
+  Tylko odbiór, obie sieci naraz. AUTO szuka presetu sam (najpierw najczęstsze w regionie).
+  Lista węzłów w jednym wierszu: znaczek sieci (MT zielony, MC fioletowy), nazwa, telemetria po
+  prawej. Strony: węzły / wiadomości / pakiety; ENTER = szczegóły węzła (Info, Historia, Pakiety,
+  Wiadomości), M = mapa węzłów (z pozycją), G = obie sieci / tylko MT / tylko MC, O = sortowanie,
+  N / B = preset MT / MC, K = czyść (z pytaniem). Wiadomości z kanałów publicznych z reakcjami
+  i odpowiedziami; polskie znaki zamieniane na litery bez ogonków. Pamięć 500 węzłów i historia
+  zostają po restarcie.
+```
+
+## 19. SATELITY (Z)
+
+```text
+  Lista satelitów: zielone = teraz nad horyzontem, żółte = przelot w ciągu 15 min, „za 1h23” =
+  następny przelot. ENTER = szczegóły: azymut, elewacja, odległość i Doppler na żywo, wykres
+  biegunowy, 5 przelotów; ENTER na przelocie = ekran przelotu (AOS / MAX / LOS, wykres elewacji).
+  M = mapa świata (zasięg satelity, ślad przelotu, Twoja stacja), U = ulubione, F = częstotliwość,
+  T = pobierz TLE przez WiFi (CelesTrak; hasło do sieci zapamiętane), R = odsłuch satelity FM
+  w Radio70, Z = odbiór SSTV z satelity – oba z automatyczną poprawką Dopplera.
+  Pozycja (QTH) z GPS. TLE starsze niż 7 dni – pomarańczowy komunikat, starsze niż 14 – czerwony.
+```
+
+## 20. APRS 2 m (A), ODBIORNIK 2 m (U), LISTA STACJI LoRa (N)
+
+```text
+  APRS 2 m to EKSPERYMENT: SX1262 odbiera 144,800 MHz poza swoją specyfikacją i przez tor anteny
+  433 MHz, więc słychać tylko silne stacje. Lista stacji z symbolami APRS, pakiety (TNC2),
+  wiadomości, mapa (romby); A / D = SQL, F = lista częstotliwości, C = własna, K = czyść.
+  Z tej płytki NIE nadawaj na 2 m (filtr 433 MHz przepuszcza harmoniczne).
+  U = odbiornik FM na 2 m (jak Radio70, tylko odbiór).
+  N na ekranie głównym = lista stacji LoRa APRS z symbolami (ENTER szczegóły, M mapa na stacji,
+  O sortowanie, K czyść).
+```
+
+## 21. APLIKACJA WWW, NPR, MOC LoRa I KULKA
+
+```text
+APLIKACJA WWW (Konfiguracja -> WiFi / WWW albo 3x klik kulki)
+  Sieć „TDeck-<znak>” (hasło jak sieć konfiguracji), adres http://192.168.4.1; jeśli w zakładce
+  WiFi dodasz sieć domową, T-Deck łączy się też z nią (adres w INFO ekranu głównego). Zakładki:
+  Ekran (podgląd na żywo, przyciski z paska skrótów z opisami, klawiatura T-Decka, kulka, dotyk),
+  Pliki (SSTV, trasy, KML), WiFi, Konfiguracja (dawny panel), NPR.
+
+NPR – New Packet Radio (panel WWW -> NPR)
+  T-Deck pracuje w sieci zgodnej z NPR-70 jako klient albo master: 2GFSK 100 / 180 / 300 kb/s,
+  IP przez radio, czat z potwierdzeniem doręczenia, pliki. Turbo między dwoma T-Deckami:
+  GFSK 300 kb/s punkt-punkt, ok. 30 kB/s. Turbo i przekazywanie plików przez modem wymagają
+  eksperymentalnego firmware'u modemu, którego nie ma w tym repozytorium – ze zwykłym modemem
+  T-Deck przesyła zwykłym NPR. Q / ESC na ekranie NPR = wyjście.
+
+KONFIGURACJA -> MOC LoRa
+  10 / 14 / 17 / 20 / 22 dBm (10–160 mW), działa od razu, zapamiętana osobno dla profilu LoRa
+  (EU / PL / UK / US). Gwiazdka = obecna moc.
+
+KONFIGURACJA -> KULKA: ZAWSZE / TYLKO PISANIE
+  Tylko pisanie: kulka (toczenie i klik) działa tylko przy wpisywaniu tekstu – znak, wiadomość,
+  status, częstotliwość, hasło WiFi, nazwa trasy. Na mapach i w menu nic nie robi, więc wstrząsy
+  w samochodzie niczego nie przesuwają. Wyjątek: przytrzymanie kulki w GŁOSIE dalej nagrywa.
+  Dotyk i przyciski w panelu WWW działają normalnie. Menu obsłużysz klawiszami W/S/A/D i ENTER.
 ```

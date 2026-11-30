@@ -98,6 +98,15 @@
     #define HAS_RADIO70             // 17.11 (uzytkownik): 7.Radio70 - proba radia FM 70 cm / PMR na SX1262
     #define HAS_SSTV                // 18.11 (uzytkownik): Dodatki > SSTV - odbior (Radio70 / mikrofon) i nadawanie (Radio70)
     #define HAS_GAME                // 20.11 (uzytkownik): Dodatki > Wyscigi - auta z gory na drogach mapy, gra przez radio ISM
+    #define HAS_MESH                // 20.11 (uzytkownik): Dodatki > Mesh - odbior Meshtastic + MeshCore, lista i mapa wezlow
+    #define HAS_SAT                 // 21.11 (uzytkownik): Dodatki > Satelity - przeloty, Doppler, SSTV z ISS przez Radio70
+    #define HAS_APRS2               // 21.11 (uzytkownik): A / Dodatki > APRS 2m - odbior AX.25 AFSK 1200, lista, mapa, wiadomosci
+    #define HAS_RADIO2M             // 21.11 (uzytkownik): U / Dodatki > Radio 2m - odbior FM 144-148 MHz (bez nadawania)
+    #define HAS_NPR                 // 24.11 (uzytkownik): NPR (NPR-70 / NPRv2) - T-Deck klient albo master, IP, czat, pliki, /npr
+    #define HAS_STNC                // 23.11 (uzytkownik): modem STNC - T-Deck <-> NPRv2, strona /modem (czat, pliki)
+    #define HAS_ROUTES              // 29.11 (uzytkownik): TRASY - KML na T-Decku i w panelu WWW, nagrywanie, odtwarzanie,
+                                    // nawigacja 2D (polnoc u gory / adaptacyjna); wymaga HAS_MAP
+    #define HAS_WEBAPP              // 22.11 (uzytkownik): strona WWW w tle (WiFi AP): ekran, przyciski skrotow, klawiatura, panel
     #define SCREEN_FLASHLIGHT       // 14.11: latarka = bialy ekran na pelnej jasnosci (T-Deck nie ma diody)
     #define NO_GPIO_LEDS            // 14.11: diody TX / wiadomosc / latarka z konfiguracji pominiete - domyslne piny CA2RXU
                                     // 13 / 2 / 14 to na T-Decku Plus BUSY radia LoRa, kulka w prawo i dane mikrofonu

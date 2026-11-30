@@ -16,6 +16,7 @@
  *   #H lat lon dBm  pomiar lisa bez radia (kratka heatmapy na mapie lisa)
  *   #Q lat lon alt  pozycja sondy bez radia (jak zdekodowana ramka; mapa sondy)
  *   #B              restart (test zapisu polowania)
+ *   #MDM ...        test modemu na stole (modem_test.h): #MDMRX tryb s na odbiorniku, #MDMTX tryb ile bajtow na nadajniku
  *
  * This file is part of LoRa APRS Tracker (GPL-3.0-or-later).
  */
