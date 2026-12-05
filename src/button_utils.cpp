@@ -66,16 +66,11 @@
         OneButton userButton = OneButton(BUTTON_PIN, true, true);
         bool      physTick   = false;           // 29.11: wywolanie z fizycznego przycisku kulki (nie ze strony WWW)
 
-        bool physOff(bool ptt = false) {        // 29.11: Konfiguracja -> Kulka "tylko pisanie" - klik poza pisaniem nic
-            #ifdef HAS_VOICE
-                if (ptt && VOICE_Utils::screenActive()) return false;  // uzytkownik: wyjatek - przytrzymanie w GLOSIE nagrywa
-            #endif
-            #ifdef HAS_JOYSTICK
-                if (physTick && JOYSTICK_Utils::physBlocked()) {
-                    JOYSTICK_Utils::noteBlocked();
-                    return true;
-                }
-            #endif
+        // 29.11: Konfiguracja -> Kulka "tylko pisanie" blokowala tez klik poza pisaniem. 02.12 (uzytkownik: "kulka gdy jest
+        // aktywna na pisanie ma rowniez dzialac jej akcja wcisniecia, tak aby moc zmienic stacje czy wlaczyc wifi"): klik,
+        // dwuklik, 3x i przytrzymanie dzialaja zawsze - blokowany jest tylko ruch kulki (JOYSTICK_Utils::loop).
+        bool physOff(bool ptt = false) {
+            (void)ptt;
             return false;
         }
 

@@ -1060,6 +1060,10 @@ namespace RADIO70_Utils {
     }
 
     void nrStart() {                                // z zadania radia (po otwarciu glosnika)
+        // 30.11 (uzytkownik: "w trybie radio 70 panel www nie dzialal"): pierscien 16 KB w PSRAM (byl w RAM wewnetrznym).
+        // Silnik + WiFi strony zostawialy ~10 KB, przy ruchu WiFi minimum 0,8 KB = stos sieci martwy do restartu WiFi.
+        // Zapis: silnik (rdzen 0), odczyt: zadanie NR (rdzen 1); S3 = wspolna pamiec podreczna PSRAM, bariera w nrPush.
+        if (!nrRing) nrRing = (float*)heap_caps_malloc(NR_RING * sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!nrRing) nrRing = (float*)heap_caps_malloc(NR_RING * sizeof(float), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         if (!nrRing) return;
         static bool tab = false;

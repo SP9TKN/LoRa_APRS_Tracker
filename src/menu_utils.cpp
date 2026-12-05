@@ -792,7 +792,7 @@ namespace MENU_Utils {
                 const bool on = JOYSTICK_Utils::typingOnly();
                 displayShow(" KULKA>", String(menuDisplay == 29030 ? "> " : "  ") + "Zawsze" + (on ? "" : " *"),
                             String(menuDisplay == 29031 ? "> " : "  ") + "Tylko pisanie" + (on ? " *" : ""),
-                            "", "Tylko pisanie: kulka", "tylko przy tekscie");
+                            "", "Tylko pisanie: ruch", "przy tekscie, klik zaw.");
                 break;
             }
             #endif

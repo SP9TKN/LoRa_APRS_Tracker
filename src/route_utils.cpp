@@ -259,7 +259,55 @@ namespace ROUTE_Utils {
     int         entSaved = 0, entTrips = 0;
 
     const uint32_t TRIP_GAP_S = 900;    // przerwa > 15 min = nowy przejazd
-    const double   TRIP_JUMP_M = 1000;
+    const double   TRIP_JUMP_M = 1000;  // skok pozycji (bez czasu UTC: nowy przejazd / przerwa w linii)
+
+    // 02.12 (uzytkownik o przejezdzie 29.11: "start i meta byly w domu ... pewnie GPS zlapal jakis inny punkt trasy i
+    // wywalil mnie daleko", "liczyc start od startu, a jak sa przerwania to je uwzgledniac? masz czas przejazdu, moze z
+    // tego?"): koniec tamtego przejazdu to prawdziwa jazda 57 km/h, potem GPS stracil pozycje (HDOP 25) i odzyskal ja
+    // dopiero w domu > 1 km dalej - skok > 1 km dzielil przejazd, a krotka koncowka w domu odpadala (< 5 pkt / 100 m).
+    // Teraz decyduje czas: przerwa do 15 min (UTC) = ten sam przejazd (linia prosta, liczy sie w dystansie i czasie);
+    // punkt z nierealna predkoscia wzgledem ostatniego dobrego = blad GPS, pomijany (3 kolejne blisko siebie = blad
+    // byl wczesniej - nowe miejsce przyjete).
+    // Symulacja na sladzie TKN-8 z 01.12: smieci GPS = HDOP 25,4 (znacznik braku pozycji) albo 0 satelitow i skoki o
+    // dziesiatki km; poczatek jazdy z 3-4 sat. i HDOP 10-18 to prawdziwe pozycje (zostaja). 300 km/h przepuszczalo smieci.
+    const double   TRIP_GLITCH_KMH = 200;
+
+    bool tpInvalid(const MAP_Utils::TrackPoint& p) {   // pozycja bez fixu (punkty sprzed 17.11 bez tych danych: 255)
+        return p.hdop10 != 255 && (p.hdop10 >= 250 || p.sats == 0);
+    }
+
+    double tpDist(const MAP_Utils::TrackPoint& a, const MAP_Utils::TrackPoint& b) {
+        KML::Pt A = {a.la, a.lo, 0, 0, 0, 0, 0}, B = {b.la, b.lo, 0, 0, 0, 0, 0};
+        return KML::distM(A, B);
+    }
+
+    bool tpTimeGap(const MAP_Utils::TrackPoint& q, const MAP_Utils::TrackPoint& p) {   // przerwa = nowy przejazd
+        if (q.utc && p.utc) return p.utc > q.utc + TRIP_GAP_S;
+        return p.op > q.op + TRIP_GAP_S;
+    }
+
+    bool tpPlausible(const MAP_Utils::TrackPoint& q, const MAP_Utils::TrackPoint& p, double s) {
+        if (s <= TRIP_JUMP_M) return true;
+        if (!q.utc || !p.utc) return true;              // bez czasu nie wiadomo (skok obsluguje wywolujacy)
+        const uint32_t dt = p.utc > q.utc ? p.utc - q.utc : 0;
+        return dt > 0 && s / dt * 3.6 <= TRIP_GLITCH_KMH;
+    }
+
+    struct TrackFilter {                                // bledy GPS w sladzie (te same w liscie i w trasie)
+        MAP_Utils::TrackPoint q, r;
+        bool have = false;
+        int  rejN = 0;
+        void reset(const MAP_Utils::TrackPoint& p) { q = p; have = true; rejN = 0; }
+        bool accept(const MAP_Utils::TrackPoint& p) {   // false = blad GPS (pominiety)
+            if (!have) { reset(p); return true; }
+            if (tpPlausible(q, p, tpDist(q, p))) { q = p; rejN = 0; return true; }
+            if (rejN && tpDist(r, p) <= 300.0) rejN++;
+            else rejN = 1;
+            r = p;
+            if (rejN >= 3) { q = p; rejN = 0; return true; }
+            return false;
+        }
+    };
 
     // przejazdy z mojego sladu (od najnowszego); fn(trip) dla kazdego
     template <typename F> void scanTrips(F fn) {
@@ -268,7 +316,6 @@ namespace ROUTE_Utils {
         MAP_Utils::TrackPoint q, p;
         memset(&q, 0, sizeof(q));
         memset(&p, 0, sizeof(p));
-        int a = 0;
         double d = 0;
         uint32_t op0 = 0, t0 = 0, opL = 0, tL = 0;
         bool allUtc = true;
@@ -285,23 +332,28 @@ namespace ROUTE_Utils {
                 fn(e);
             }
         };
+        TrackFilter tf;
         for (int i = 0; i < n; i++) {
             if (!MAP_Utils::trackExportPoint(i, p)) break;
-            bool split = i == 0;
-            if (i) {
-                KML::Pt A = {q.la, q.lo, 0, 0, 0, 0, 0}, B = {p.la, p.lo, 0, 0, 0, 0, 0};
-                const double s = KML::distM(A, B);
-                if (s > TRIP_JUMP_M) split = true;
-                else if (q.utc && p.utc && p.utc > q.utc + TRIP_GAP_S) split = true;
-                else if (p.op > q.op + TRIP_GAP_S) split = true;
-                if (!split) d += s;
+            if (tpInvalid(p)) continue;                 // 02.12: pozycja bez fixu
+            bool split = !tf.have;
+            if (!tf.have) {
+                tf.reset(p);
+            } else if (tpTimeGap(q, p)) {               // q = ostatni przyjety punkt
+                split = true;
+                tf.reset(p);
+            } else {
+                const MAP_Utils::TrackPoint qq = q;
+                if (!tf.accept(p)) continue;            // 02.12: blad GPS - pominiety
+                const double s = tpDist(qq, p);
+                if (s > TRIP_JUMP_M && !(qq.utc && p.utc)) split = true;    // bez UTC: skok = nowy przejazd (jak dotad)
+                if (!split) d += s;                     // 02.12: przerwa w GPS w przejezdzie - liczy sie (linia prosta)
             }
             if (split) {
-                if (i) flush();
-                a = i; d = 0; cnt = 0; allUtc = true;
+                if (cnt) flush();
+                d = 0; cnt = 0; allUtc = true;
                 op0 = p.op; t0 = p.utc;
             }
-            (void)a;
             cnt++;
             if (!p.utc) allUtc = false;
             opL = p.op; tL = p.utc;
@@ -310,9 +362,43 @@ namespace ROUTE_Utils {
         flush();
     }
 
-    // trasa z mojego sladu: punkty z czasem pracy w [op0, op1]
+    // 01.12: przejazd o tych granicach czasu pracy (identyfikator s_op0_op1 strony WWW, wiersz listy) -> jego UTC t0/t1.
+    // Czas pracy po wylaczeniu wylacznikiem wracal do ostatniego zapisu (co 5 min): koncowka poprzedniej sesji ma te
+    // same wartosci op co poczatek nastepnej - sam zakres op doklejal ja do przejazdu (zapis, KML, usuwanie).
+    bool tripFind(uint32_t op0, uint32_t op1, Ent& out) {
+        bool found = false;
+        scanTrips([&](const Ent& e) {
+            if (!found && e.op0 == op0 && e.op1 == op1) { out = e; found = true; }
+        });
+        return found;
+    }
+
+    // 01.12 (uzytkownik: "jak trasa jest zapisana to kasuj ja z dolnej linii"): przejazd juz zapisany jako trasa
+    // (zapisane razem pokrywaja >= 80 % jego czasu - 02.12: suma, bo dawne czesci jednego przejazdu bywaja zapisane
+    // osobno) nie pokazuje sie na liscie przejazdow
+    bool tripSaved(const Ent& t, const Ent* sv, int n) {
+        if (!t.t0 || !t.t1) return false;
+        const uint32_t dur = t.t1 - t.t0;
+        uint64_t cov = 0;
+        for (int i = 0; i < n; i++) {
+            const Ent& s = sv[i];
+            if (s.kind != 1 || s.rel || !s.t0 || !s.t1) continue;
+            const uint32_t a = s.t0 > t.t0 ? s.t0 : t.t0, b = s.t1 < t.t1 ? s.t1 : t.t1;
+            if (b < a) continue;
+            if (dur == 0) { if (s.t0 == t.t0) return true; continue; }
+            cov += b - a;
+        }
+        return dur && cov * 5 >= (uint64_t)dur * 4;
+    }
+
+    // trasa z mojego sladu: punkty z czasem pracy w [op0, op1] (01.12: przejazd z listy - tez UTC w [t0, t1])
     bool buildFromTrack(KML::Route& r, uint32_t op0, uint32_t op1, const char* name) {
         KML::clear(r);
+        uint32_t t0 = 0, t1 = 0;
+        {
+            Ent e;
+            if (tripFind(op0, op1, e)) { t0 = e.t0; t1 = e.t1; }
+        }
         const int n = MAP_Utils::trackExportBegin();
         MAP_Utils::TrackPoint p;
         int first = -1, last = -1;
@@ -321,6 +407,7 @@ namespace ROUTE_Utils {
             if (!MAP_Utils::trackExportPoint(i, p)) break;
             if (p.op < op0) continue;
             if (p.op > op1) break;
+            if (t0 && t1 && p.utc && (p.utc < t0 || p.utc > t1)) continue;     // 01.12: inna sesja, ten sam czas pracy
             if (first < 0) first = i;
             last = i;
             if (!p.utc) allUtc = false;
@@ -331,20 +418,29 @@ namespace ROUTE_Utils {
         MAP_Utils::TrackPoint q;
         memset(&q, 0, sizeof(q));
         bool haveQ = false;
+        TrackFilter tf;
         for (int i = first; i <= last; i++) {
             if (!MAP_Utils::trackExportPoint(i, p)) break;
+            if (t0 && t1 && p.utc && (p.utc < t0 || p.utc > t1)) continue;     // 02.12: jak przy wyborze zakresu
+            if (tpInvalid(p)) continue;                 // 02.12: pozycja bez fixu - jak w liscie przejazdow
+            bool seg = !haveQ;                          // przerwa w linii trasy
+            if (!haveQ) {
+                tf.reset(p);
+            } else if (tpTimeGap(q, p)) {               // nagranie (N) przez przerwe > 15 min
+                tf.reset(p);
+                seg = true;
+            } else {
+                const MAP_Utils::TrackPoint qq = q;
+                if (!tf.accept(p)) continue;            // 02.12: blad GPS - jak w liscie przejazdow
+                if (tpDist(qq, p) > TRIP_JUMP_M && !(qq.utc && p.utc)) seg = true;
+            }
             KML::Pt k;
             k.la = p.la; k.lo = p.lo;
             k.t = allUtc ? p.utc : p.op;
             k.alt = p.alt;
             k.spd10 = p.spd10;
             k.crs10 = p.crs;
-            k.fl = 0;
-            if (!haveQ) k.fl = KML::F_SEG;
-            else {
-                KML::Pt A = {q.la, q.lo, 0, 0, 0, 0, 0}, B = {p.la, p.lo, 0, 0, 0, 0, 0};
-                if (KML::distM(A, B) > TRIP_JUMP_M) k.fl = KML::F_SEG;     // przerwa w GPS w srodku nagrania
-            }
+            k.fl = seg ? KML::F_SEG : 0;
             if (!KML::reserve(r, r.n + 1)) return false;
             r.p[r.n] = k;
             for (int e = 0; e < r.nEx; e++) r.ex[e][r.n] = NAN;
@@ -527,6 +623,7 @@ namespace ROUTE_Utils {
         int tn = 0;
         if (trips) {
             scanTrips([&](const Ent& e) {
+                if (tripSaved(e, ents, entSaved)) return;          // 01.12: juz zapisany jako trasa
                 if (tn < ENT_MAX) trips[tn++] = e;
                 else { memmove(trips, trips + 1, sizeof(Ent) * (ENT_MAX - 1)); trips[ENT_MAX - 1] = e; }
             });
@@ -787,10 +884,20 @@ namespace ROUTE_Utils {
         nm.trim();
         if (!nm.length()) nm = "Trasa";
         KML::Route& r = cur;                            // nagranie / przejazd jest w cur (pokazany wczesniej)
+        {                                               // 01.12 (uzytkownik: "zawiesil sie przy zapisywaniu trasy"): zapis
+            g().fillRect(0, 216, 320, 24, 0x39E7);      // blokuje petle (kodowanie + SPIFFS z kontrola, kilka s) - od razu
+            txt(2, 218, "Zapisuje trase - chwile...", 0xFFE0);      // widac, ze pracuje
+            txt(2, 229, String(r.n) + " pkt", 0xFFFF);
+            TFTCANVAS_Utils::pushRegion(0, 216, 320, 24);
+        }
+        const uint32_t sv0 = millis();
         strncpy(r.name, nm.c_str(), KML::NAME_LEN - 1);
         r.name[KML::NAME_LEN - 1] = 0;
         String msg, file;
-        if (saveRoute(r, msg, file)) {
+        const bool saved = saveRoute(r, msg, file);
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "TRASY", "zapis z ekranu: %s, %u ms", saved ? "OK" : "NIE",
+                   (unsigned)(millis() - sv0));
+        if (saved) {
             computeStats();
             curKind = 1;
             strncpy(curFile, file.c_str(), sizeof(curFile) - 1);
@@ -853,7 +960,7 @@ namespace ROUTE_Utils {
                 say("Usunieto: " + nm);
             } else if (k == 13 && sel < entN && ents[sel].kind == 2) {      // 30.11: przejazd ze sladu
                 const Ent e = ents[sel];
-                const int n = MAP_Utils::trackDeleteOps(e.op0, e.op1);
+                const int n = MAP_Utils::trackDeleteOps(e.op0, e.op1, e.t0, e.t1);   // 01.12: + UTC
                 if (curKind == 2 && curOp0 == e.op0) curOk = false;
                 buildList();
                 say(n > 0 ? "Usunieto przejazd " + (e.t0 ? dateTime(e.t0) : String("")) + " (" + String(n) + " pkt sladu)"
@@ -1265,12 +1372,17 @@ namespace ROUTE_Utils {
                     tmp[b + 1] = v;
                 }
                 for (int i = 0; i < n; i++) add(tmp[i]);
+                Ent* sv = (Ent*)psAlloc(sizeof(Ent) * (n ? n : 1));     // 01.12: zapisane - do ukrycia zapisanych przejazdow
+                const int ns = sv ? n : 0;
+                if (sv) memcpy(sv, tmp, sizeof(Ent) * n);
                 n = 0;
                 scanTrips([&](const Ent& e) {
+                    if (tripSaved(e, sv, ns)) return;
                     if (n < ENT_MAX) tmp[n++] = e;
                     else { memmove(tmp, tmp + 1, sizeof(Ent) * (ENT_MAX - 1)); tmp[ENT_MAX - 1] = e; }
                 });
                 for (int i = n - 1; i >= 0; i--) add(tmp[i]);
+                if (sv) psFree(sv);
                 psFree(tmp);
             }
             out->add("]}");
@@ -1430,7 +1542,10 @@ namespace ROUTE_Utils {
                 if (MAP_Utils::isActive() && scr == S_LIST && ents) { buildList(); dirty = true; }
             }
             if (jobState == 6) {                        // 30.11: usuniecie przejazdu ze sladu (strona WWW)
-                const int n = MAP_Utils::trackDeleteOps(jobOp0, jobOp1);
+                Ent te;                                 // 01.12: granice UTC przejazdu (inaczej koncowka poprzedniej sesji)
+                memset(&te, 0, sizeof(te));
+                const bool tk = tripFind(jobOp0, jobOp1, te);
+                const int n = MAP_Utils::trackDeleteOps(jobOp0, jobOp1, tk ? te.t0 : 0, tk ? te.t1 : 0);
                 if (curKind == 2 && curOp0 == jobOp0) curOk = false;
                 jobMsg = n > 0 ? "usunieto przejazd (" + String(n) + " pkt sladu)" : String("nie udalo sie usunac przejazdu");
                 jobState = n > 0 ? 3 : 4;

@@ -724,13 +724,16 @@ WYŚCIG PRZEZ RADIO (2–4 T-Decki z tym programem)
 ```text
 LISTA TRAS
   pomarańczowa kropka = trasa zapisana w T-Decku (nagranie, zapisany przejazd, plik KML z panelu WWW)
-  zielona kropka      = przejazd z Twojego śladu GPS (nowy przejazd po postoju dłuższym niż 15 min
-                        albo po przerwie w GPS dłuższej niż 1 km)
+  zielona kropka      = przejazd z Twojego śladu GPS (nowy przejazd po postoju albo przerwie w GPS
+                        dłuższej niż 15 min; krótsza przerwa w GPS – tunel, utrata pozycji – zostaje
+                        w przejeździe jako prosta linia; pozycje bez fixu i skoki szybsze niż 200 km/h
+                        są pomijane). Przejazd zapisany jako trasa znika z tej listy.
   W / S (kulka)  wybór          ENTER  szczegóły          M  trasa na mapie
   O  odtwarzanie                V  nawigacja po trasie    Z  zapisz przejazd na stałe (nazwa)
   N  nagrywanie: start (czerwone REC z czasem) / stop i zapis z nazwą
   K  usuń zaznaczoną trasę albo przejazd – z pytaniem (ENTER = tak, Backspace = nie);
      przy przejeździe znikają tylko jego punkty śladu i kropki jego ramek, reszta śladu zostaje
+     (usuwanie trwa ułamek sekundy)
   I  INFO          Q  powrót do mapy
 
 SZCZEGÓŁY
@@ -740,7 +743,8 @@ SZCZEGÓŁY
 
 NAGRYWANIE
   N na liście zaczyna nagrywanie – punkty zbiera Twój ślad GPS (co ok. 10 m ruchu). Drugie N
-  kończy: nazwa jest podpowiedziana (data i godzina), możesz ją zmienić, ENTER zapisuje.
+  kończy: nazwa jest podpowiedziana (data i godzina), możesz ją zmienić, ENTER zapisuje
+  (na dole „Zapisuję trasę – chwilę...”, zwykle 1–3 s).
   Backspace na pustej nazwie = nie zapisuj.
 
 PLIKI KML
@@ -769,7 +773,8 @@ ODTWARZANIE (TRASY -> O)
   Q                    koniec (powrót do szczegółów trasy)
   Postoje dłuższe niż minuta są skracane do 2 s (godzina u góry przeskakuje).
 
-NAWIGACJA NA ŻYWO (mapa -> V, albo TRASY -> V po wybranej trasie)
+NAWIGACJA PO TRASIE (TRASY -> V po wybranej trasie; na zwykłej mapie V daje tylko podpowiedź –
+                   mapa pokazuje na żywo to, co robi LoRa)
   Mapa za Tobą (potrzebny fix GPS). U góry jak przy odtwarzaniu, na dole dystans i czas od
   włączenia oraz największa prędkość; po trasie: ile zostało do końca i jak daleko jesteś od
   trasy („poza trasą” od 100 m). Twój ślad GPS (limonka) widać za strzałką.
@@ -787,6 +792,12 @@ PÓŁNOC U GÓRY / ADAPTACYJNA (P)
   usuń. Wyślij KML do T-Decka: plik z komputera albo telefonu (też .kmz) – T-Deck sam go odczytuje
   i zapisuje jako trasę (komunikat po kilku sekundach). Otwórz KML z komputera: tylko podgląd,
   bez wysyłania. Cały ślad GPS (KML): jak dawniej.
+
+GPX (np. Mapy.cz – importują i eksportują tylko GPX)
+  Otwórz GPX z komputera: podgląd jak przy KML. Wyślij GPX do T-Decka: strona zamienia GPX na KML
+  (T-Deck czyta KML), ponad 25 000 punktów przerzedza. GPX przy każdej trasie na liście, Pobierz GPX
+  w podglądzie, Cały ślad GPS (GPX). Przy pliku z komputera: Generuj KML / Generuj GPX (zamiana
+  formatów bez T-Decka). GPX z czasem Mapy.cz proponują zapisać jako aktywność.
 
 PODGLĄD
   Mapa z pamięci T-Decka (działa bez internetu, także w sieci T-Decka 192.168.4.1), trasa w kolorach
@@ -860,8 +871,9 @@ KONFIGURACJA -> MOC LoRa
   (EU / PL / UK / US). Gwiazdka = obecna moc.
 
 KONFIGURACJA -> KULKA: ZAWSZE / TYLKO PISANIE
-  Tylko pisanie: kulka (toczenie i klik) działa tylko przy wpisywaniu tekstu – znak, wiadomość,
-  status, częstotliwość, hasło WiFi, nazwa trasy. Na mapach i w menu nic nie robi, więc wstrząsy
-  w samochodzie niczego nie przesuwają. Wyjątek: przytrzymanie kulki w GŁOSIE dalej nagrywa.
+  Tylko pisanie: toczenie kulki działa tylko przy wpisywaniu tekstu – znak, wiadomość, status,
+  częstotliwość, hasło WiFi, nazwa trasy. Na mapach i w menu toczenie nic nie robi, więc wstrząsy
+  w samochodzie niczego nie przesuwają. Kliknięcia kulki działają zawsze (pojedynczy, podwójny,
+  potrójny = panel WWW / menu WiFi, przytrzymanie).
   Dotyk i przyciski w panelu WWW działają normalnie. Menu obsłużysz klawiszami W/S/A/D i ENTER.
 ```

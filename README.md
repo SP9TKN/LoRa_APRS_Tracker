@@ -14,6 +14,44 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
 
 <p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus running this firmware"></p>
 
+## New in v2026-12-05
+
+![Routes and GPX in the web panel](docs/screenshots/34_web_gpx.jpg)
+
+### GPX (e.g. Mapy.cz) in the web panel
+- **Open GPX from the computer** — view a GPX file (tracks, planned routes, waypoints) on the T-Deck's offline
+  map with statistics, chart, table, CSV and PNG image, without uploading it.
+- **Send GPX to the T-Deck** — the page converts the GPX to KML (the T-Deck itself keeps reading KML) and the
+  T-Deck stores it as a route; files with more than 25 000 points are thinned before the upload.
+- **GPX** next to **KML** for every route in the list, **Download GPX** in the route viewer and
+  **Whole GPS track (GPX)**.
+- **Generate KML / Generate GPX** for a file opened from the computer — a KML ↔ GPX converter in the browser.
+- GPX 1.1 with time, elevation, satellites, HDOP, speed and course (Garmin TrackPointExtension v2), checked
+  against the GPX 1.1 schema. Mapy.cz imports and exports only GPX; a GPX with time can be saved there as an
+  activity.
+
+### Routes and trips
+- **Trips are split by time:** a GPS outage of up to 15 minutes (tunnel, lost fix) no longer cuts a trip, so the
+  trip ends where you really arrived; positions without a fix (HDOP 25.4 or 0 satellites) and jumps faster than
+  200 km/h are ignored.
+- A trip saved as a route disappears from the list of trips.
+- Saving a trip no longer adds the end of the previous drive (the operating-time counter repeated values after
+  switching off with the power switch).
+- Deleting a trip (**K**) takes about half a second instead of ~30 s; "Saving route…" is shown while saving.
+- **The map screen is live only:** navigation (**V**) and replay (**O**) start from a saved route in ROUTES
+  (map → **R**); **V** on the plain map only shows a hint.
+
+### Web panel in Radio70, SSTV and APRS 2 m
+- Fixed: with the web panel open, Radio70, the 2 m receiver, SSTV and APRS 2 m ran the WiFi out of DMA memory and
+  the network stopped responding until WiFi was switched off and on. The noise-reduction buffer moved to PSRAM,
+  the ISM decoder task is released on exit, the web server uses PSRAM while the radio engine runs and the WiFi
+  buffers are limited: the minimum free DMA memory with the panel open in Radio70 went from 0.8 KB to ~13 KB.
+  All 18 screens were tested from the web panel.
+
+### Trackball
+- **Configuration → Trackball: typing only** now blocks only rolling — clicks always work (single, double,
+  triple for the web panel / WiFi menu, long press).
+
 ## New in v2026-11-30
 
 ### Routes (KML) and 2D navigation
@@ -21,7 +59,7 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
 | | | |
 |:---:|:---:|:---:|
 | ![Routes](docs/screenshots/20_routes_list.png)<br>**ROUTES — saved routes and trips** | ![Route details](docs/screenshots/21_route_details.png)<br>**Details — speed and altitude profile** | ![Route map](docs/screenshots/22_route_map.png)<br>**Route on the map, coloured by speed** |
-| ![Replay heading up](docs/screenshots/23_replay_heading_up.png)<br>**Replay — heading up (map rotates)** | ![Replay north up](docs/screenshots/24_replay_north_up.png)<br>**Replay — north up** | ![Live navigation](docs/screenshots/25_live_navigation.png)<br>**Live navigation while recording** |
+| ![Replay heading up](docs/screenshots/23_replay_heading_up.png)<br>**Replay — heading up (map rotates)** | ![Replay north up](docs/screenshots/24_replay_north_up.png)<br>**Replay — north up** | ![Live navigation](docs/screenshots/25_live_navigation.png)<br>**Navigation view** |
 | ![Save recording](docs/screenshots/26_recording_save.png)<br>**Saving a recorded route** | ![Navigation along a route](docs/screenshots/27_navigation_along_route.png)<br>**Navigation along a saved route** | ![Trackball option](docs/screenshots/29_trackball_option.png)<br>**Configuration → Trackball** |
 
 - **ROUTES** (map → **R**): saved routes (orange dot) and trips taken automatically from your own GPS track
@@ -40,8 +78,9 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
   the rest dimmed.
 - **P = north up or adaptive north:** with adaptive north the map rotates smoothly with the direction of travel
   (from 5 km/h) and keeps the last heading when stopped; a compass in the corner shows north, labels stay level.
-- **Live navigation** (map → **V**): the same view from GPS — speed, course, distance and time since start;
-  along a selected route also the distance to the end and the distance from the route.
+- **Navigation along a saved route** (ROUTES → **V**): the same view from GPS — speed, course, distance and
+  time since start, the distance to the end and the distance from the route (since v2026-12-05 no longer under
+  **V** on the plain map).
 
 ### Web panel: routes and KML
 
@@ -90,10 +129,9 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
   this repository — with a standard modem the T-Deck uses normal NPR. An experimental STNC client for
   NPRv2 modems is on the `/modem` page.
 - **Configuration → LoRa power** (10 / 14 / 17 / 20 / 22 dBm, applied at once, kept per LoRa profile) and
-  **Configuration → Trackball: always / typing only** — with *typing only* the trackball (roll and click)
-  works only when typing text (callsign, message, status, frequency, password, route name), so shocks in a
-  car do not move maps and menus; holding the trackball in VOICE still records. Touch and the web panel
-  are not affected.
+  **Configuration → Trackball: always / typing only** — with *typing only* rolling the trackball works only
+  when typing text (callsign, message, status, frequency, password, route name), so shocks in a car do not
+  move maps and menus; clicks always work (since v2026-12-05). Touch and the web panel are not affected.
 - **More space and reliability:** new flash layout (program area 5.75 MB) and a more compact map format
   (TDMAP03, same content, ~19 % smaller); every write to the internal file system is verified; a freeze
   in APRS 2 m fixed; main loop watchdog with the restart reason logged.
@@ -213,7 +251,7 @@ click = down, long press = ENTER, double click = back.
 **Maps** (map, fox map, radiosonde map — touch always works here)
 - **Z / X** zoom out / in (0.5 m … 4 km per pixel), trackball or **W S A D** pan, **C** centre on my
   position and follow, **N / B** next / previous station, **ENTER** details of the station nearest the
-  centre, **K** clear my track and frames (with a question), **R** ROUTES, **V** live navigation, **Q** exit;
+  centre, **K** clear my track and frames (with a question), **R** ROUTES (navigation and replay start there), **Q** exit;
 - touch: tap a station or one of my frames = details, drag with one finger = pan,
   **pinch with two fingers = zoom** (the place under the fingers stays under the fingers).
 

@@ -57,7 +57,8 @@ namespace MAP_Utils {
     void setTrackColor(uint16_t c);     // 17.11: kolor mojego sladu (#MAPTRK - wybor w testowej)
     void setDim(bool on);               // 16.11: przygaszenie mapy pod stacjami i sladem (#MAPDIM)
     void trackTick();
-    int  trackDeleteOps(uint32_t op0, uint32_t op1);    // 30.11: TRASY K - punkty sladu (i moje ramki) z czasu pracy [op0, op1]
+    int  trackDeleteOps(uint32_t op0, uint32_t op1, uint32_t t0 = 0, uint32_t t1 = 0);  // 30.11: TRASY K - punkty sladu
+                                                        // (i moje ramki) z czasu pracy [op0, op1]; 01.12: + UTC [t0, t1]
 
     // 20.11 gra WYSCIGI: plansza z drog mapy (bufor RGB565 z zamienionymi bajtami jak sprite), grubosc/kolor kazdej klasy
     bool renderForGame(uint16_t* buf, int w, int h, double lat, double lon, float mpp, const uint8_t* widthByClass,

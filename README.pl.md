@@ -13,6 +13,43 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
 
 <p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus z tym programem"></p>
 
+## Nowości w wydaniu v2026-12-05
+
+![Trasy i GPX w panelu WWW](docs/screenshots/34_web_gpx.jpg)
+
+### GPX (np. Mapy.cz) w panelu WWW
+- **Otwórz GPX z komputera** — podgląd pliku GPX (ślady, trasy planowane, punkty) na mapie T-Decka ze
+  statystyką, wykresem, tabelą, CSV i obrazem PNG, bez wysyłania.
+- **Wyślij GPX do T-Decka** — strona zamienia GPX na KML (T-Deck dalej czyta KML), a T-Deck zapisuje go jako
+  trasę; pliki ponad 25 000 punktów są przed wysłaniem przerzedzane.
+- **GPX** obok **KML** przy każdej trasie na liście, **Pobierz GPX** w podglądzie trasy i **Cały ślad GPS (GPX)**.
+- **Generuj KML / Generuj GPX** przy pliku otwartym z komputera — zamiana KML ↔ GPX w przeglądarce.
+- GPX 1.1 z czasem, wysokością, satelitami, HDOP, prędkością i kursem (Garmin TrackPointExtension v2),
+  sprawdzony schematem GPX 1.1. Mapy.cz importują i eksportują tylko GPX; GPX z czasem można tam zapisać
+  jako aktywność.
+
+### Trasy i przejazdy
+- **Przejazdy dzielone po czasie:** przerwa w GPS do 15 minut (tunel, utrata pozycji) nie przecina już
+  przejazdu, więc kończy się on tam, gdzie naprawdę dojechałeś; pozycje bez fixu (HDOP 25,4 albo 0 satelitów)
+  i skoki szybsze niż 200 km/h są pomijane.
+- Przejazd zapisany jako trasa znika z listy przejazdów.
+- Zapis przejazdu nie dokleja już końcówki poprzedniej jazdy (licznik czasu pracy powtarzał wartości po
+  wyłączeniu wyłącznikiem).
+- Usuwanie przejazdu (**K**) trwa ok. pół sekundy zamiast ~30 s; przy zapisie widać „Zapisuję trasę…”.
+- **Ekran mapy działa tylko na żywo:** nawigacja (**V**) i odtwarzanie (**O**) startują z zapisanej trasy
+  w TRASACH (mapa → **R**); **V** na zwykłej mapie pokazuje tylko podpowiedź.
+
+### Panel WWW w Radio70, SSTV i APRS 2 m
+- Poprawione: przy otwartym panelu WWW Radio70, odbiornik 2 m, SSTV i APRS 2 m wyczerpywały pamięć DMA WiFi
+  i sieć przestawała odpowiadać do wyłączenia i włączenia WiFi. Bufor odszumiania przeniesiony do PSRAM,
+  zadanie dekodera ISM zwalniane przy wyjściu, serwer WWW korzysta z PSRAM przy pracy radia, bufory WiFi
+  ograniczone: najmniej wolnej pamięci DMA w Radio70 przy otwartym panelu wzrosło z 0,8 KB do ok. 13 KB.
+  Wszystkie 18 ekranów sprawdzone z panelu WWW.
+
+### Kulka
+- **Konfiguracja → Kulka: tylko pisanie** blokuje teraz tylko toczenie — kliknięcia działają zawsze
+  (pojedynczy, podwójny, potrójny = panel WWW / menu WiFi, przytrzymanie).
+
 ## Nowości w wydaniu v2026-11-30
 
 ### Trasy (KML) i nawigacja 2D
@@ -20,7 +57,7 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
 | | | |
 |:---:|:---:|:---:|
 | ![Trasy](docs/screenshots/20_routes_list.png)<br>**TRASY — zapisane trasy i przejazdy** | ![Szczegóły trasy](docs/screenshots/21_route_details.png)<br>**Szczegóły — wykres prędkości i wysokości** | ![Mapa trasy](docs/screenshots/22_route_map.png)<br>**Trasa na mapie w kolorach prędkości** |
-| ![Odtwarzanie, kierunek u góry](docs/screenshots/23_replay_heading_up.png)<br>**Odtwarzanie — kierunek u góry (mapa się obraca)** | ![Odtwarzanie, północ u góry](docs/screenshots/24_replay_north_up.png)<br>**Odtwarzanie — północ u góry** | ![Nawigacja na żywo](docs/screenshots/25_live_navigation.png)<br>**Nawigacja na żywo w czasie nagrywania** |
+| ![Odtwarzanie, kierunek u góry](docs/screenshots/23_replay_heading_up.png)<br>**Odtwarzanie — kierunek u góry (mapa się obraca)** | ![Odtwarzanie, północ u góry](docs/screenshots/24_replay_north_up.png)<br>**Odtwarzanie — północ u góry** | ![Nawigacja na żywo](docs/screenshots/25_live_navigation.png)<br>**Widok nawigacji** |
 | ![Zapis nagrania](docs/screenshots/26_recording_save.png)<br>**Zapis nagranej trasy** | ![Nawigacja po trasie](docs/screenshots/27_navigation_along_route.png)<br>**Nawigacja po zapisanej trasie** | ![Kulka](docs/screenshots/29_trackball_option.png)<br>**Konfiguracja → Kulka** |
 
 - **TRASY** (mapa → **R**): zapisane trasy (pomarańczowa kropka) i przejazdy brane same z Twojego śladu GPS
@@ -39,8 +76,8 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
   reszta przygaszona.
 - **P = północ u góry albo adaptacyjna północ:** przy adaptacyjnej mapa płynnie obraca się za kierunkiem jazdy
   (od 5 km/h), na postoju zostaje ostatni kierunek; kompas w rogu pokazuje północ, napisy zostają poziomo.
-- **Nawigacja na żywo** (mapa → **V**): ten sam widok z GPS — prędkość, kurs, dystans i czas od włączenia;
-  po wybranej trasie także ile zostało do końca i jak daleko jesteś od trasy.
+- **Nawigacja po zapisanej trasie** (TRASY → **V**): ten sam widok z GPS — prędkość, kurs, dystans i czas od
+  włączenia, ile zostało do końca i jak daleko jesteś od trasy (od v2026-12-05 już nie pod **V** na zwykłej mapie).
 
 ### Panel WWW: trasy i KML
 
@@ -86,9 +123,9 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
   **nie ma** w tym repozytorium — ze zwykłym modemem T-Deck używa zwykłego NPR. Eksperymentalny klient STNC
   dla modemów NPRv2 jest na stronie `/modem`.
 - **Konfiguracja → Moc LoRa** (10 / 14 / 17 / 20 / 22 dBm, od razu, osobno dla profilu LoRa) i **Konfiguracja →
-  Kulka: zawsze / tylko pisanie** — przy *tylko pisanie* kulka (toczenie i klik) działa tylko przy wpisywaniu
+  Kulka: zawsze / tylko pisanie** — przy *tylko pisanie* toczenie kulki działa tylko przy wpisywaniu
   tekstu (znak, wiadomość, status, częstotliwość, hasło, nazwa trasy), więc wstrząsy w samochodzie nie
-  przesuwają map i menu; przytrzymanie kulki w GŁOSIE dalej nagrywa. Dotyk i panel WWW działają jak dotąd.
+  przesuwają map i menu; kliknięcia działają zawsze (od v2026-12-05). Dotyk i panel WWW działają jak dotąd.
 - **Więcej miejsca i niezawodność:** nowy układ pamięci (program 5,75 MB) i zwięźlejszy zapis mapy (TDMAP03,
   ta sama treść, ok. 19 % mniej); każdy zapis do pamięci plików jest sprawdzany; poprawiony zawis w APRS 2 m;
   strażnik pętli głównej z zapisem przyczyny restartu.
@@ -206,7 +243,7 @@ klik = w dół, długie wciśnięcie = ENTER, 2× klik = wstecz.
 **Mapy** (mapa, mapa lisa, mapa sondy — tu dotyk działa zawsze)
 - **Z / X** oddal / przybliż (0,5 m … 4 km na piksel), kulka albo **W S A D** = przesuwanie, **C** = środek
   na mojej pozycji i śledzenie, **N / B** = następna / poprzednia stacja, **ENTER** = opis stacji najbliżej
-  środka, **K** = czyść mój ślad i ramki (z pytaniem), **R** = TRASY, **V** = nawigacja na żywo, **Q** = wyjście;
+  środka, **K** = czyść mój ślad i ramki (z pytaniem), **R** = TRASY (stamtąd nawigacja i odtwarzanie), **Q** = wyjście;
 - dotyk: stuknięcie w stację albo moją ramkę = opis, przeciąganie jednym palcem = przesuwanie,
   **dwa palce = zoom** (miejsce spod palców zostaje pod palcami).
 

@@ -1372,6 +1372,67 @@ namespace MAP_Utils {
     // slad w dwoch plikach po 5000 punktow na zmiane (pelny = drugi od nowa, bez przepisywania calosci),
     // ramki w /ramki.bin (dopisywane po minucie - koniec okna echa; ponad 64 KB = przepisanie).
 
+    // 01.12: czas pracy po wylaczeniu wylacznikiem wracal do ostatniego zapisu (co 5 min) - koncowka poprzedniej sesji
+    // miala te same wartosci op co poczatek nastepnej. Punkt z UTC spoza [t0, t1] (gdy znane) nie nalezy do przejazdu.
+    inline bool inTrip(uint32_t op, uint32_t utc, uint32_t op0, uint32_t op1, uint32_t t0, uint32_t t1, uint32_t margin) {
+        if (op + margin < op0 || op > op1 + margin) return false;
+        if (t0 && t1 && utc && (utc + margin < t0 || utc > t1 + margin)) return false;
+        return true;
+    }
+
+    // 01.12 (uzytkownik: "kasuje sie dobre 30s", "ma byc szybko"): K na przejezdzie przepisywal oba pliki sladu (do
+    // 10 000 punktow, ~240 KB) i plik ramek od nowa - SPIFFS ~30 s. Teraz slad i kropki w RAM od razu bez przejazdu, a do
+    // /sladdel.bin tylko wpis 16 B (granice przejazdu). Przy wczytaniu po starcie punkty i kropki z wpisow sa pomijane;
+    // wpis bez zadnego punktu w plikach (pliki sladu sie zmienily) znika.
+    struct DelRec { uint32_t op0, op1, t0, t1; };
+    const char*     DEL_FILE = "/sladdel.bin";
+    const int       DEL_MAX = 64;
+    DelRec          delRec[DEL_MAX];
+    uint16_t        delHit[DEL_MAX];
+    int             delN = 0;
+
+    void delLoad() {
+        delN = 0;
+        memset(delHit, 0, sizeof(delHit));
+        if (!SPIFFS.exists(DEL_FILE)) return;
+        File f = SPIFFS.open(DEL_FILE, FILE_READ);
+        if (!f) return;
+        while (delN < DEL_MAX && f.read((uint8_t*)&delRec[delN], sizeof(DelRec)) == sizeof(DelRec)) delN++;
+        f.close();
+    }
+
+    bool delMatch(uint32_t op, uint32_t utc, uint32_t margin) {     // punkt / kropka z usunietego przejazdu
+        for (int i = 0; i < delN; i++) {
+            const DelRec& d = delRec[i];
+            if (inTrip(op, utc, d.op0, d.op1, d.t0, d.t1, margin)) {
+                if (delHit[i] < 65535) delHit[i]++;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void delTidy() {                    // po wczytaniu: wpisy, ktore nic juz nie ukrywaja, wypadaja
+        int k = 0;
+        for (int i = 0; i < delN; i++) if (delHit[i]) delRec[k++] = delRec[i];
+        if (k == delN) return;
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "usuniete przejazdy: %d wpisow, %d juz bez punktow", delN,
+                   delN - k);
+        delN = k;
+        if (!delN) SPIFFS.remove(DEL_FILE);
+        else fsSaveAtomic(SPIFFS, DEL_FILE, (const uint8_t*)delRec, sizeof(DelRec) * delN);
+    }
+
+    bool delAdd(uint32_t op0, uint32_t op1, uint32_t t0, uint32_t t1) {
+        if (delN >= DEL_MAX) return false;
+        const DelRec r = {op0, op1, t0, t1};
+        if (!fsAppendChecked(SPIFFS, DEL_FILE, (const uint8_t*)&r, sizeof(r))) return false;
+        delRec[delN] = r;
+        delHit[delN] = 1;
+        delN++;
+        return true;
+    }
+
     const int       SEG_N = 5000;
     const char*     SEG_FILE[2] = {"/sladA.bin", "/sladB.bin"};      // 17.11: punkty 24 B (SegHdr ver 2)
     const char*     SEG_V1[2]   = {"/slad1.bin", "/slad2.bin"};      // 15.11-16.11: punkty 16 B - przepisywane raz
@@ -1449,7 +1510,7 @@ namespace MAP_Utils {
                     memcpy(&o, b, sizeof(o));
                     p = fromV1(o);
                 }
-                trkPush(p);
+                if (!delMatch(p.op, p.utc, 0)) trkPush(p);     // 01.12: usuniety przejazd (punkt zostaje w pliku)
                 c++;
             }
             f.close();
@@ -1541,6 +1602,7 @@ namespace MAP_Utils {
             while (f.read((uint8_t*)&t, sizeof(t)) == sizeof(t)) {
                 t.saved = 1;
                 t.digi[sizeof(t.digi) - 1] = 0;
+                if (delMatch(t.op, t.utc, 120)) continue;      // 01.12: kropka usunietego przejazdu
                 txPush(t);
                 n++;
             }
@@ -1551,25 +1613,38 @@ namespace MAP_Utils {
 
     // 30.11 (uzytkownik: "po r k nie kasuje tylko na mapie sie kasuje"): K w TRASY usuwa jeden przejazd - punkty sladu
     // i kropki moich ramek z jego czasu pracy; pliki sladu zapisane od nowa (reszta sladu zostaje). Wynik: usuniete punkty.
-    int trackDeleteOps(uint32_t op0, uint32_t op1) {
+    // 01.12: szybko - wpis do /sladdel.bin zamiast przepisywania plikow (opis przy DelRec)
+    int trackDeleteOps(uint32_t op0, uint32_t op1, uint32_t t0, uint32_t t1) {
         if (!trk || !trkN) return 0;
         TrkPt* tmp = (TrkPt*)bigAlloc((size_t)trkN * sizeof(TrkPt));
         if (!tmp) return -1;
+        const uint32_t ms0 = millis();
         const int start = (trkHead - trkN + trkCap) % trkCap;
-        int kept = 0, removed = 0;
+        const int firstUnsaved = trkN - (trkUnsaved < trkN ? trkUnsaved : trkN);
+        int kept = 0, removed = 0, removedUnsaved = 0;
         for (int i = 0; i < trkN; i++) {
             const TrkPt& p = trk[(start + i) % trkCap];
-            if (p.op >= op0 && p.op <= op1) removed++;
-            else tmp[kept++] = p;
+            if (inTrip(p.op, p.utc, op0, op1, t0, t1, 0)) {
+                removed++;
+                if (i >= firstUnsaved) removedUnsaved++;    // jeszcze nie w pliku - nie trafi tam wcale
+            } else {
+                tmp[kept++] = p;
+            }
         }
+        bool full = false;                              // przepisanie plikow (gdy wpis sie nie udal)
         if (removed) {
             memcpy(trk, tmp, (size_t)kept * sizeof(TrkPt));
             trkN = kept;
             trkHead = kept % trkCap;
-            for (int s = 0; s < 2; s++) SPIFFS.remove(SEG_FILE[s]);   // pliki od nowa: A do 5000 punktow, reszta B
-            segCur = segCount = 0;
-            trkUnsaved = trkN;
-            trackSave();
+            trkUnsaved -= removedUnsaved;
+            if (trkUnsaved < 0) trkUnsaved = 0;
+            if (!delAdd(op0, op1, t0, t1)) {            // pelny dziennik / blad zapisu: jak dotad - pliki od nowa
+                full = true;
+                for (int s = 0; s < 2; s++) SPIFFS.remove(SEG_FILE[s]);   // A do 5000 punktow, reszta B
+                segCur = segCount = 0;
+                trkUnsaved = trkN;
+                trackSave();
+            }
         }
         heap_caps_free(tmp);
         if (txp && txN) {                               // kropki moich ramek z tego przejazdu (przez kopie - bufor kolowy)
@@ -1581,7 +1656,7 @@ namespace MAP_Utils {
                     const TxPt& t = txp[(ts + i) % txCap];
                     // ramka tuz przed pierwszym / po ostatnim punkcie sladu tez nalezy do przejazdu (2 min; przejazdy
                     // dzieli >= 15 min)
-                    if (t.op + 120 >= op0 && t.op <= op1 + 120) tr++;
+                    if (inTrip(t.op, t.utc, op0, op1, t0, t1, 120)) tr++;
                     else tt[tk++] = t;
                 }
                 if (tr) {
@@ -1589,14 +1664,14 @@ namespace MAP_Utils {
                     txN = tk;
                     txHead = tk % txCap;
                     selTx = -1;
-                    dotsSave(true, true);
+                    if (full || !removed) dotsSave(true, true);    // 01.12: zwykle wpis w /sladdel.bin wystarcza
                 }
                 heap_caps_free(tt);
             }
         }
         dirty = true;
-        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "usuniety przejazd %u..%u: %d pkt sladu, zostalo %d",
-                   (unsigned)op0, (unsigned)op1, removed, trkN);
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "usuniety przejazd %u..%u: %d pkt sladu, zostalo %d, %s %u ms",
+                   (unsigned)op0, (unsigned)op1, removed, trkN, full ? "pliki od nowa" : "wpis", (unsigned)(millis() - ms0));
         return removed;
     }
 
@@ -1610,6 +1685,8 @@ namespace MAP_Utils {
         }
         SPIFFS.remove(OLD_TRK_FILE);
         SPIFFS.remove(TX_FILE);
+        SPIFFS.remove(DEL_FILE);                // 01.12: dziennik usunietych przejazdow
+        delN = 0;
         segCur = segCount = 0;
         statusMsg = "Moj slad i moje ramki wyczyszczone";
         dirty = true;
@@ -1637,8 +1714,22 @@ namespace MAP_Utils {
     void begin() {                      // setup(): zegar czasu pracy, stacje, slad i kropki z SPIFFS
         opLoad();
         if (stAlloc()) loadStations();
+        delLoad();                              // 01.12: usuniete przejazdy (pomijane przy wczytaniu)
         int tn = trkAlloc() ? loadTrack() : 0;
         int xn = txAlloc() ? loadDots() : 0;
+        delTidy();
+        {                                       // 01.12: czas pracy dalej niz ostatni zapisany punkt sladu / ramka (zapis
+            uint32_t mx = 0;                    // czasu pracy co 5 min - po wylaczeniu wylacznikiem op sie powtarzal)
+            for (int k = 0; trk && k < trkN; k++) {
+                const TrkPt& p = trk[(trkHead - trkN + k + trkCap) % trkCap];
+                if (p.op > mx) mx = p.op;
+            }
+            for (int k = 0; txp && k < txN; k++) {
+                const TxPt& t = txp[(txHead - txN + k + txCap) % txCap];
+                if (t.op > mx) mx = t.op;
+            }
+            if (mx) opAtLeast(mx + 1, 15UL * 60);
+        }
         esp_register_shutdown_handler(saveAll);
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "MAPA", "z pamieci: slad %d pkt, moje ramki %d, czas pracy %u s", tn, xn, (unsigned)opBase);
     }
@@ -2449,7 +2540,8 @@ namespace MAP_Utils {
         String a = statusMsg.length() ? statusMsg : String("Z/X zoom WASD przesun C ja B/N stacje R trasy") +
                                                     (follow ? " sledze" : "");
         txt(2, MAP_H + 2, a.substring(0, 53), 0xFFFF);
-        String b = ovl2m ? "ENTER szczeg. O -2m H/J T dzien V nawig. K czysc I Q" : "ENTER szczeg. O +2m H/J T dzien V nawig. K czysc I Q";
+        // 01.12 (uzytkownik): mapa = na zywo z LoRa; nawigacja i odtwarzanie dopiero po wczytaniu trasy (R -> trasa -> V / O)
+        String b = ovl2m ? "ENTER szczeg. O -2m H/J kontrast T dzien K czysc I Q" : "ENTER szczeg. O +2m H/J kontrast T dzien K czysc I Q";
         txt(2, MAP_H + 13, b.substring(0, 53), 0xFFFF);
     }
 
@@ -3694,10 +3786,9 @@ namespace MAP_Utils {
                 if (mesh || fox || sonde || satOn) { statusMsg = "TRASY: z mapy APRS (M)"; break; }
                 trsBegin();
                 return;
-            case 'v': case 'V':                         // 29.11: nawigacja na zywo (mapa za mna, obrot P)
-                if (mesh || fox || sonde || satOn) { statusMsg = "Nawigacja: z mapy APRS (M)"; break; }
-                navBegin(1, false);
-                return;
+            case 'v': case 'V':                         // 01.12 (uzytkownik): "te opcje powinny byc dopiero po wczytaniu
+                statusMsg = "Nawigacja: R trasy -> wybierz trase -> V";     // zapisanej trasy ... sam ekran mapy ma dzialac
+                break;                                  // na zywo z tym co robi lora" - bez nawigacji na zywo z mapy
             #endif
             case 'p': case 'P':                         // 21.11 (uzytkownik): szczegoly pod ENTER - jak na innych mapach
                 statusMsg = mesh ? "Szczegoly wezla: ENTER" : "Szczegoly stacji: ENTER (wybor: B/N albo stukniecie)";

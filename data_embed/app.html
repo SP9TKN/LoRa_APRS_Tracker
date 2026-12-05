@@ -74,6 +74,7 @@ iframe { width: 100%; height: calc(100vh - 120px); border: 1px solid var(--line)
 .btn.acc { background: var(--acc); border-color: var(--acc); color: #fff; }
 .btn.del { color: var(--bad); padding: 4px 10px; font-size: 13px; }
 .btn.sm { padding: 4px 10px; font-size: 13px; }
+.btn[hidden] { display: none; }               /* 05.12: inline-flex z .btn przebijal atrybut hidden (przyciski podgladu tras) */
 .gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .gal figure { margin: 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .gal img { width: 100%; aspect-ratio: 5 / 4; object-fit: cover; display: block; background: #000; }
@@ -221,12 +222,17 @@ input[type=file] { color: var(--dim); }
       <div class="row" style="justify-content:flex-start">
         <button class="btn" id="trReload">Odśwież listę</button>
         <label class="btn">Otwórz KML z komputera<input type="file" id="trOpen" accept=".kml,.kmz" hidden></label>
+        <label class="btn">Otwórz GPX z komputera<input type="file" id="trOpenG" accept=".gpx" hidden></label>
         <label class="btn acc">Wyślij KML do T-Decka<input type="file" id="trUp" accept=".kml,.kmz" hidden></label>
+        <label class="btn acc">Wyślij GPX do T-Decka<input type="file" id="trUpG" accept=".gpx" hidden></label>
         <a class="btn" id="kmlGet" href="/slad.kml" download="slad_gps.kml">Cały ślad GPS (KML)</a>
+        <button class="btn" id="gpxGet">Cały ślad GPS (GPX)</button>
       </div>
       <div class="small" id="trMsg"></div>
       <div class="small">Pomarańczowa kropka = trasa zapisana w T-Decku (nagranie N, zapis Z albo wysłany plik KML), zielona = przejazd
-        z mojego śladu GPS. Na T-Decku: mapa → <b>R</b> (TRASY) → O odtwarzanie, V nawigacja. KML z komputera można obejrzeć bez wysyłania.</div>
+        z mojego śladu GPS. Na T-Decku: mapa → <b>R</b> (TRASY) → O odtwarzanie, V nawigacja. KML z komputera można obejrzeć bez wysyłania.
+        GPX (np. z Mapy.cz) tak samo: podgląd i wysłanie do T-Decka (strona zamienia go na KML). Każdą trasę można pobrać jako GPX
+        (Mapy.cz przyjmuje tylko GPX), a otwarty plik z komputera zamienić: Generuj KML / Generuj GPX.</div>
     </div>
     <div class="card" id="tv" hidden>
       <div class="tvh"><div><h3 class="tvti" id="tvTitle"></h3><div class="small" id="tvSub" style="margin:0"></div></div>
@@ -242,6 +248,8 @@ input[type=file] { color: var(--dim); }
         <select id="tvSize" title="rozmiar obrazu"><option value="1920x1080">1920×1080</option><option value="1080x1080">1080×1080 (kwadrat)</option><option value="1080x1920">1080×1920 (telefon)</option><option value="3840x2160">3840×2160 (4K)</option></select>
         <button class="btn sm acc" id="tvSave">Zapisz obraz PNG</button>
         <button class="btn sm" id="tvKml">Pobierz KML</button>
+        <button class="btn sm" id="tvKmlGen" hidden>Generuj KML</button>
+        <button class="btn sm" id="tvGpx">Pobierz GPX</button>
         <button class="btn sm" id="tvUp" hidden>Wyślij do T-Decka</button>
       </div>
       <div class="tvm"><canvas id="tvMap"></canvas><div class="tvinfo" id="tvInfo"></div><div class="tvleg" id="tvLeg"></div></div>
@@ -1169,32 +1177,7 @@ function kmlParse(text) {
     if (R.w.length > 200) R.w = [];
   }
   if (!R.p.length && !R.w.length) throw new Error('brak śladu i punktów w pliku');
-  // predkosc z pliku: jednostka z porownania z predkoscia liczona z punktow (jak na T-Decku)
-  const have = R.p.some((P) => P.spd != null);
-  if (have) {
-    const q = [];
-    for (let i = 1; i < R.p.length && q.length < 600; i++) {
-      const a = R.p[i - 1], b = R.p[i];
-      if (b.seg || !a.t || !b.t || b.t <= a.t || b.t - a.t > 120 || b.spd == null) continue;
-      const kmh = hav(a, b) / (b.t - a.t) * 3.6;
-      if (kmh >= 4 && b.spd >= 0.5) q.push(b.spd / kmh);
-    }
-    q.sort((a, b) => a - b);
-    let f = 1, src = 1;
-    if (q.length >= 5) { const m = q[q.length >> 1]; if (m > 0.18 && m < 0.45) { f = 3.6; src = 2; } else if (m >= 0.45 && m < 0.75) { f = 1.852; src = 3; } }
-    else if (hint === 2) { f = 3.6; src = 2; } else if (hint === 3) { f = 1.852; src = 3; }
-    if (f !== 1) R.p.forEach((P) => { if (P.spd != null) P.spd *= f; });
-    R.spdSrc = src;
-  } else {
-    let any = false;
-    R.p.forEach((P, i) => {
-      const a = i > 0 && !P.seg ? R.p[i - 1] : P, b = i + 1 < R.p.length && !R.p[i + 1].seg ? R.p[i + 1] : P;
-      if (a === b || !a.t || !b.t || b.t <= a.t) return;
-      const v = hav(a, b) / (b.t - a.t) * 3.6;
-      if (v >= 0 && v < 2000) { P.spd = v; any = true; }
-    });
-    if (any) R.spdSrc = 4;
-  }
+  trSpeedFix(R, hint);                        // 05.12: wspolne z GPX (blok bez zmian)
   if (!R.name) R.name = firstTrack || 'Trasa';
   if (R.p.length) R.p[0].seg = true;
   return R;
@@ -1227,6 +1210,192 @@ async function fileText(fl) {
   const u8 = new Uint8Array(buf);
   if (u8[0] === 0x50 && u8[1] === 0x4b) return await unzipKml(buf);
   return new TextDecoder().decode(u8);
+}
+
+// ---------- GPX (05.12, uzytkownik: "pobierz gpx importuj gpx importuj kml generuj gpx generuj kml", "to co jest to zostaw
+// dodaj gpxy"): Mapy.cz importuje i eksportuje tylko GPX. GPX -> ta sama trasa co z KML (podglad, mapa, PNG, CSV). Do T-Decka
+// idzie KML zrobiony tutaj, w ukladzie jak /trasa.kml z T-Decka (parser T-Decka bez zmian). Trasa -> GPX 1.1: czas, wysokosc,
+// satelity, HDOP, predkosc [m/s] i kurs w rozszerzeniu Garmin TrackPointExtension v2 (Mapy.cz: z czasem = "aktywnosc").
+function trSpeedFix(R, hint) {              // 05.12: wydzielone z kmlParse bez zmian (hint: 1 km/h, 2 m/s, 3 wezly)
+  // predkosc z pliku: jednostka z porownania z predkoscia liczona z punktow (jak na T-Decku)
+  const have = R.p.some((P) => P.spd != null);
+  if (have) {
+    const q = [];
+    for (let i = 1; i < R.p.length && q.length < 600; i++) {
+      const a = R.p[i - 1], b = R.p[i];
+      if (b.seg || !a.t || !b.t || b.t <= a.t || b.t - a.t > 120 || b.spd == null) continue;
+      const kmh = hav(a, b) / (b.t - a.t) * 3.6;
+      if (kmh >= 4 && b.spd >= 0.5) q.push(b.spd / kmh);
+    }
+    q.sort((a, b) => a - b);
+    let f = 1, src = 1;
+    if (q.length >= 5) { const m = q[q.length >> 1]; if (m > 0.18 && m < 0.45) { f = 3.6; src = 2; } else if (m >= 0.45 && m < 0.75) { f = 1.852; src = 3; } }
+    else if (hint === 2) { f = 3.6; src = 2; } else if (hint === 3) { f = 1.852; src = 3; }
+    if (f !== 1) R.p.forEach((P) => { if (P.spd != null) P.spd *= f; });
+    R.spdSrc = src;
+  } else {
+    let any = false;
+    R.p.forEach((P, i) => {
+      const a = i > 0 && !P.seg ? R.p[i - 1] : P, b = i + 1 < R.p.length && !R.p[i + 1].seg ? R.p[i + 1] : P;
+      if (a === b || !a.t || !b.t || b.t <= a.t) return;
+      const v = hav(a, b) / (b.t - a.t) * 3.6;
+      if (v >= 0 && v < 2000) { P.spd = v; any = true; }
+    });
+    if (any) R.spdSrc = 4;
+  }
+}
+function isGpxText(text) { return /<gpx[\s>]/i.test(text.slice(0, 4000)); }
+function xmlEsc(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function isoT(t) { return new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z'); }
+function numS(v) { return Number.isInteger(v) ? String(v) : String(+v.toFixed(3)); }
+function gpxParse(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const root = doc.documentElement;
+  if (!root || root.localName !== 'gpx') throw new Error('to nie jest plik GPX');
+  const byL = (el, ln) => Array.from(el.getElementsByTagNameNS('*', ln));
+  const child = (el, ln) => { if (!el) return null; for (const c of el.children) if (c.localName === ln) return c; return null; };
+  const tx = (el) => (el ? el.textContent.trim() : '');
+  const num = (el) => { if (!el) return null; const v = parseFloat(el.textContent); return isFinite(v) ? v : null; };
+  const okLL = (la, lo) => isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180;
+  const tOf = (v) => { const x = Date.parse(v); return v && isFinite(x) ? Math.round(x / 1000) : 0; };
+  const R = { name: '', p: [], w: [], ex: [], spdSrc: 0 };
+  const exIdx = (nm) => { let i = R.ex.indexOf(nm); if (i < 0 && R.ex.length < 16) { R.ex.push(nm); i = R.ex.length - 1; } return i; };
+  const ext = (el, names) => {                  // rozszerzenia (Garmin, OsmAnd, inne) po nazwie lokalnej
+    const x = child(el, 'extensions');
+    if (!x) return null;
+    for (const e of x.getElementsByTagName('*')) {
+      if (e.children.length || !names.includes(e.localName.toLowerCase())) continue;
+      const v = parseFloat(e.textContent);
+      if (isFinite(v)) return v;
+    }
+    return null;
+  };
+  const EXTRA = [['tetno', ['hr', 'heartrate']], ['kadencja', ['cad', 'cadence']], ['temperatura', ['atemp', 'temp', 'wtemp']], ['moc', ['power', 'watts']]];
+  const addPt = (pt, seg) => {
+    const la = parseFloat(pt.getAttribute('lat')), lo = parseFloat(pt.getAttribute('lon'));
+    if (!okLL(la, lo)) return false;
+    const P = { la, lo, alt: num(child(pt, 'ele')), t: tOf(tx(child(pt, 'time'))), spd: null, crs: null, seg, ex: [] };
+    let v = num(child(pt, 'speed'));            // GPX 1.0 / rozszerzenie: m/s (jednostke i tak sprawdza trSpeedFix)
+    if (v == null) v = ext(pt, ['speed']);
+    if (v != null && v >= 0) P.spd = v;
+    v = num(child(pt, 'course'));
+    if (v == null) v = ext(pt, ['course', 'bearing']);
+    if (v != null) P.crs = ((v % 360) + 360) % 360;
+    const sat = num(child(pt, 'sat')), hd = num(child(pt, 'hdop'));
+    if (sat != null) P.ex[exIdx('satelity')] = sat;
+    if (hd != null) P.ex[exIdx('hdop')] = hd;
+    for (const [nm, keys] of EXTRA) { const x = ext(pt, keys); if (x != null) P.ex[exIdx(nm)] = x; }
+    R.p.push(P);
+    return true;
+  };
+  let trkName = '';
+  for (const trk of byL(doc, 'trk')) {
+    if (!trkName) trkName = tx(child(trk, 'name'));
+    const segs = byL(trk, 'trkseg');
+    const groups = segs.length ? segs.map((g) => byL(g, 'trkpt')) : [byL(trk, 'trkpt')];
+    for (const g of groups) { let first = true; for (const pt of g) if (addPt(pt, first)) first = false; }
+  }
+  if (!R.p.length)                              // sama trasa planowana (punkty zwrotne), bez sladu
+    for (const rte of byL(doc, 'rte')) {
+      if (!trkName) trkName = tx(child(rte, 'name'));
+      let first = true;
+      for (const pt of byL(rte, 'rtept')) if (addPt(pt, first)) first = false;
+    }
+  for (const w of Array.from(root.children).filter((e) => e.localName === 'wpt')) {
+    const la = parseFloat(w.getAttribute('lat')), lo = parseFloat(w.getAttribute('lon'));
+    if (okLL(la, lo)) R.w.push({ la, lo, alt: num(child(w, 'ele')), t: tOf(tx(child(w, 'time'))), name: tx(child(w, 'name')),
+                                 desc: stripHtml(tx(child(w, 'desc')) || tx(child(w, 'cmt'))), data: {} });
+  }
+  if (!R.p.length && !R.w.length) throw new Error('brak śladu, trasy i punktów w pliku GPX');
+  R.name = tx(child(child(root, 'metadata'), 'name')) || trkName || 'Trasa';
+  trSpeedFix(R, R.p.some((P) => P.spd != null) ? 2 : 0);
+  if (R.p.length) R.p[0].seg = true;
+  return R;
+}
+function routeParse(text) { return isGpxText(text) ? gpxParse(text) : kmlParse(text); }
+function trThin(R, max) {                       // do T-Decka najwyzej ~25 000 punktow (wiecej i tak upraszcza): co k-ty
+  if (!max || R.p.length <= max) return R;
+  const k = Math.ceil(R.p.length / max), n = R.p.length;
+  return Object.assign({}, R, { p: R.p.filter((P, i) => P.seg || i % k === 0 || i === n - 1 || (i + 1 < n && R.p[i + 1].seg)) });
+}
+function kmlFromRoute(R0, max) {                // uklad jak /trasa.kml z T-Decka (KML::Writer)
+  const R = trThin(R0, max), P = R.p, o = [];
+  o.push('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document>\n' +
+    '<name>' + xmlEsc(R.name || 'Trasa') + '</name>\n<Style id="s"><LineStyle><color>ff29ffad</color><width>4</width></LineStyle></Style>\n' +
+    '<Style id="p"><IconStyle><scale>0.9</scale></IconStyle></Style>\n<Schema id="d">' +
+    '<gx:SimpleArrayField name="predkosc" type="float"><displayName>Predkosc [km/h]</displayName></gx:SimpleArrayField>' +
+    '<gx:SimpleArrayField name="kurs" type="int"><displayName>Kurs [st.]</displayName></gx:SimpleArrayField>' +
+    R.ex.map((n) => '<gx:SimpleArrayField name="' + xmlEsc(n) + '" type="float"><displayName>' + xmlEsc(n) + '</displayName></gx:SimpleArrayField>').join('') +
+    '</Schema>\n');
+  let seg = 0;
+  for (let a = 0; a < P.length;) {
+    let b = a + 1;
+    while (b < P.length && !P[b].seg) b++;
+    let timed = true;
+    for (let i = a; i < b && timed; i++) if (!P[i].t) timed = false;
+    seg++;
+    if (timed) {
+      o.push('<Placemark><name>Odcinek ' + seg + '</name><styleUrl>#s</styleUrl><gx:Track><altitudeMode>clampToGround</altitudeMode>\n');
+      for (let i = a; i < b; i++) o.push('<when>' + isoT(P[i].t) + '</when>\n');
+      for (let i = a; i < b; i++) o.push('<gx:coord>' + P[i].lo.toFixed(6) + ' ' + P[i].la.toFixed(6) + (P[i].alt == null ? '' : ' ' + Math.round(P[i].alt)) + '</gx:coord>\n');
+      o.push('<ExtendedData><SchemaData schemaUrl="#d"><gx:SimpleArrayData name="predkosc">\n');
+      for (let i = a; i < b; i++) o.push('<gx:value>' + (P[i].spd == null ? '' : P[i].spd.toFixed(1)) + '</gx:value>\n');
+      o.push('</gx:SimpleArrayData><gx:SimpleArrayData name="kurs">\n');
+      for (let i = a; i < b; i++) o.push('<gx:value>' + (P[i].crs == null ? '' : Math.round(P[i].crs) % 360) + '</gx:value>\n');
+      R.ex.forEach((n, k) => {
+        o.push('</gx:SimpleArrayData><gx:SimpleArrayData name="' + xmlEsc(n) + '">\n');
+        for (let i = a; i < b; i++) o.push('<gx:value>' + (P[i].ex[k] == null ? '' : numS(P[i].ex[k])) + '</gx:value>\n');
+      });
+      o.push('</gx:SimpleArrayData></SchemaData></ExtendedData></gx:Track></Placemark>\n');
+    } else {
+      o.push('<Placemark><name>Odcinek ' + seg + '</name><styleUrl>#s</styleUrl><LineString><tessellate>1</tessellate><coordinates>\n');
+      for (let i = a; i < b; i++) o.push(P[i].lo.toFixed(6) + ',' + P[i].la.toFixed(6) + (P[i].alt == null ? '' : ',' + Math.round(P[i].alt)) + '\n');
+      o.push('</coordinates></LineString></Placemark>\n');
+    }
+    a = b;
+  }
+  for (const w of R.w)
+    o.push('<Placemark><name>' + xmlEsc(w.name || 'Punkt') + '</name><styleUrl>#p</styleUrl>' + (w.desc ? '<description>' + xmlEsc(w.desc) + '</description>' : '') +
+      (w.t ? '<TimeStamp><when>' + isoT(w.t) + '</when></TimeStamp>' : '') + '<Point><coordinates>' + w.lo.toFixed(6) + ',' + w.la.toFixed(6) +
+      (w.alt == null ? '' : ',' + Math.round(w.alt)) + '</coordinates></Point></Placemark>\n');
+  o.push('</Document></kml>\n');
+  return o.join('');
+}
+function gpxFromRoute(R) {
+  const o = [], t0 = R.p.find((P) => P.t);
+  const kOf = (re) => R.ex.findIndex((n) => re.test(n));
+  const kS = kOf(/^(satelity|sat|satellites)$/i), kH = kOf(/^hdop$/i), kT = kOf(/temp/i), kHR = kOf(/tetno|tętno|heart|^hr$/i), kC = kOf(/kaden|cadence|^cad$/i);
+  const spdOk = R.spdSrc >= 1 && R.spdSrc <= 3;  // predkosc z pliku / z T-Decka (liczonej z punktow nie dopisuje)
+  o.push('<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="T-Deck SP9TKN (LoRa APRS Tracker)" xmlns="http://www.topografix.com/GPX/1/1" ' +
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2" ' +
+    'xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd ' +
+    'http://www.garmin.com/xmlschemas/TrackPointExtension/v2 http://www8.garmin.com/xmlschemas/TrackPointExtensionv2.xsd">\n' +
+    '<metadata><name>' + xmlEsc(R.name || 'Trasa') + '</name>' + (t0 ? '<time>' + isoT(t0.t) + '</time>' : '') + '</metadata>\n');
+  for (const w of R.w)
+    o.push('<wpt lat="' + w.la.toFixed(6) + '" lon="' + w.lo.toFixed(6) + '">' + (w.alt == null ? '' : '<ele>' + Math.round(w.alt) + '</ele>') +
+      (w.t ? '<time>' + isoT(w.t) + '</time>' : '') + '<name>' + xmlEsc(w.name || 'Punkt') + '</name>' + (w.desc ? '<desc>' + xmlEsc(w.desc) + '</desc>' : '') + '</wpt>\n');
+  if (R.p.length) {
+    o.push('<trk><name>' + xmlEsc(R.name || 'Trasa') + '</name><trkseg>\n');
+    R.p.forEach((P, i) => {
+      if (i && P.seg) o.push('</trkseg><trkseg>\n');
+      let q = '<trkpt lat="' + P.la.toFixed(6) + '" lon="' + P.lo.toFixed(6) + '">';
+      if (P.alt != null) q += '<ele>' + numS(P.alt) + '</ele>';
+      if (P.t) q += '<time>' + isoT(P.t) + '</time>';
+      if (kS >= 0 && P.ex[kS] != null) q += '<sat>' + Math.max(0, Math.round(P.ex[kS])) + '</sat>';
+      if (kH >= 0 && P.ex[kH] != null) q += '<hdop>' + numS(P.ex[kH]) + '</hdop>';
+      let x = '';                               // kolejnosc wg TrackPointExtension v2: atemp, hr, cad, speed, course
+      if (kT >= 0 && P.ex[kT] != null) x += '<gpxtpx:atemp>' + numS(P.ex[kT]) + '</gpxtpx:atemp>';
+      if (kHR >= 0 && P.ex[kHR] != null) x += '<gpxtpx:hr>' + Math.min(255, Math.max(0, Math.round(P.ex[kHR]))) + '</gpxtpx:hr>';
+      if (kC >= 0 && P.ex[kC] != null) x += '<gpxtpx:cad>' + Math.min(255, Math.max(0, Math.round(P.ex[kC]))) + '</gpxtpx:cad>';
+      if (spdOk && P.spd != null) x += '<gpxtpx:speed>' + (P.spd / 3.6).toFixed(2) + '</gpxtpx:speed>';
+      if (P.crs != null) x += '<gpxtpx:course>' + (Math.round(P.crs) % 360) + '</gpxtpx:course>';
+      if (x) q += '<extensions><gpxtpx:TrackPointExtension>' + x + '</gpxtpx:TrackPointExtension></extensions>';
+      o.push(q + '</trkpt>\n');
+    });
+    o.push('</trkseg></trk>\n');
+  }
+  o.push('</gpx>\n');
+  return o.join('');
 }
 
 // ---------- statystyka, czas odtwarzania
@@ -1668,6 +1837,8 @@ function tvOpen(R, src) {
     (src && src.kind === 'plik' ? ' · plik z komputera' : (src && src.kind === 'slad' ? ' · przejazd z mojego śladu (T-Deck)' : ' · zapisana w T-Decku'));
   $('#tvUp').hidden = !(src && src.kind === 'plik');
   $('#tvKml').hidden = !(src && src.id);
+  $('#tvKmlGen').hidden = !(src && src.kind === 'plik');        // 05.12: plik z komputera -> KML / GPX
+  $('#tvGpx').textContent = src && src.kind === 'plik' ? 'Generuj GPX' : 'Pobierz GPX';
   tvSize();
   const r = tvMap.getBoundingClientRect();
   TR.view = fitView(TR.R, r.width, r.height, 30);
@@ -1761,6 +1932,8 @@ $('#tvKml').addEventListener('click', () => {
   a.download = fileBase(TR.R) + '.kml';
   document.body.appendChild(a); a.click(); a.remove();
 });
+$('#tvGpx').addEventListener('click', () => { if (TR.R) saveBlob(new Blob([gpxFromRoute(TR.R)], { type: 'application/gpx+xml' }), fileBase(TR.R) + '.gpx'); });
+$('#tvKmlGen').addEventListener('click', () => { if (TR.R) saveBlob(new Blob([kmlFromRoute(TR.R)], { type: 'application/vnd.google-earth.kml+xml' }), fileBase(TR.R) + '.kml'); });
 $('#tvUp').addEventListener('click', () => { if (TR.src && TR.src.file) trUpload(TR.src.file); });
 $('#tvCsv').addEventListener('click', () => {
   const R = TR.R;
@@ -1860,6 +2033,7 @@ function trLoad() {
         '<span class="tg">' + esc(when + ' · ' + fKm(e.m) + len + ' · ' + e.n + ' pkt') + '</span>' +
         '<button class="btn sm" data-tshow="' + esc(e.id) + '">Pokaż</button>' +
         '<a class="btn sm" href="/trasa.kml?id=' + encodeURIComponent(e.id) + '" download>KML</a>' +
+        '<button class="btn sm" data-tgpx="' + esc(e.id) + '">GPX</button>' +
         (e.typ === 'zapisana' ? '' : '<button class="btn sm" data-tsave="' + esc(e.id) + '">Zapisz</button>') +
         '<button class="btn del" data-tdel="' + esc(e.id) + '">usuń</button>';
       box.appendChild(row);
@@ -1880,13 +2054,30 @@ async function trShow(id) {
     trMsg('');
   } catch (e) { trMsg('błąd: ' + e.message); }
 }
+async function trGpx(id) {                    // 05.12: trasa z T-Decka -> GPX (przez jej KML)
+  trMsg('pobieram trasę z T-Decka i robię GPX...');
+  try {
+    const r = await fetch('/trasa.kml?id=' + encodeURIComponent(id));
+    if (!r.ok) throw new Error(await r.text());
+    const R = kmlParse(await r.text());
+    const e = TR.list.find((x) => x.id === id);
+    if (e && e.typ === 'zapisana' && e.nazwa) R.name = e.nazwa;
+    trPrep(R);
+    saveBlob(new Blob([gpxFromRoute(R)], { type: 'application/gpx+xml' }), fileBase(R) + '.gpx');
+    trMsg('');
+  } catch (er) { trMsg('błąd GPX: ' + er.message); }
+}
 async function trUpload(fl) {
   try {
     trMsg('czytam plik...');
-    const text = await fileText(fl);
-    try { kmlParse(text); } catch (e) { trMsg('To nie wygląda na dobry KML: ' + e.message + ' - wysyłam mimo to, T-Deck sprawdzi sam.'); }
+    let text = await fileText(fl);
+    if (isGpxText(text)) {                      // 05.12: GPX (np. Mapy.cz) - T-Deck czyta KML, zamiana tutaj
+      text = kmlFromRoute(gpxParse(text), 25000);
+    } else {
+      try { kmlParse(text); } catch (e) { trMsg('To nie wygląda na dobry KML: ' + e.message + ' - wysyłam mimo to, T-Deck sprawdzi sam.'); }
+    }
     trMsg('wysyłam do T-Decka (' + Math.round(text.length / 1024) + ' KB)...');
-    const r = await fetch('/kml-upload?n=' + encodeURIComponent(fl.name.replace(/\.km[lz]$/i, '')), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([text]) });
+    const r = await fetch('/kml-upload?n=' + encodeURIComponent(fl.name.replace(/\.(km[lz]|gpx)$/i, '')), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([text]) });
     const j = await r.json();
     if (j.blad) { trMsg('T-Deck: ' + j.blad); return; }
     trMsg('T-Deck dekoduje plik i zapisuje...');
@@ -1901,6 +2092,8 @@ async function trUpload(fl) {
 document.addEventListener('click', (e) => {
   const sh = e.target.closest('[data-tshow]');
   if (sh) { trShow(sh.dataset.tshow); return; }
+  const gx = e.target.closest('[data-tgpx]');
+  if (gx) { trGpx(gx.dataset.tgpx); return; }
   const dl = e.target.closest('[data-tdel]');
   if (dl) {
     const en = TR.list.find((x) => x.id === dl.dataset.tdel);
@@ -1940,10 +2133,29 @@ $('#trOpen').addEventListener('change', async (e) => {
   const fl = e.target.files[0];
   e.target.value = '';
   if (!fl) return;
-  try { const R = kmlParse(await fileText(fl)); tvOpen(R, { kind: 'plik', file: fl }); trMsg(''); }
+  try { const R = routeParse(await fileText(fl)); tvOpen(R, { kind: 'plik', file: fl }); trMsg(''); }
   catch (er) { trMsg('Nie mogę odczytać ' + fl.name + ': ' + er.message); }
 });
 $('#trUp').addEventListener('change', (e) => { const fl = e.target.files[0]; e.target.value = ''; if (fl) trUpload(fl); });
+$('#trOpenG').addEventListener('change', async (e) => {      // 05.12: GPX z komputera (np. Mapy.cz)
+  const fl = e.target.files[0];
+  e.target.value = '';
+  if (!fl) return;
+  try { const R = routeParse(await fileText(fl)); tvOpen(R, { kind: 'plik', file: fl }); trMsg(''); }
+  catch (er) { trMsg('Nie mogę odczytać ' + fl.name + ': ' + er.message); }
+});
+$('#trUpG').addEventListener('change', (e) => { const fl = e.target.files[0]; e.target.value = ''; if (fl) trUpload(fl); });
+$('#gpxGet').addEventListener('click', async () => {
+  trMsg('pobieram cały ślad GPS z T-Decka...');
+  try {
+    const r = await fetch('/slad.kml');
+    if (!r.ok) throw new Error(await r.text());
+    const R = kmlParse(await r.text());
+    R.name = 'Slad GPS';
+    saveBlob(new Blob([gpxFromRoute(R)], { type: 'application/gpx+xml' }), 'slad_gps.gpx');
+    trMsg('');
+  } catch (er) { trMsg('błąd: ' + er.message); }
+});
 document.querySelector('nav [data-tab="pliki"]').addEventListener('click', () => { if (!TR.list.length) trLoad(); });
 if (location.hash.startsWith('#trasa=')) {     // odnosnik do trasy: zakladka Pliki i podglad
   document.querySelector('nav [data-tab="pliki"]').click();

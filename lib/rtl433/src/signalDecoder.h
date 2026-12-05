@@ -47,6 +47,7 @@ extern "C" {
 
 bool rtlSetup();
 void rtlShutdown();
+void rtlTaskStop();     // T-Deck 30.11: zadanie dekodera konczy sie samo (RAM wewnetrzna z powrotem)
 void _setCallback(rtl_433_ESPCallBack callback, char* messageBuffer,
                   int bufferSize);
 void _setRawPulsesCallback(rtl_433_raw_pulse_cb callback);

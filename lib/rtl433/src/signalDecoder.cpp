@@ -688,9 +688,28 @@ static void rtlBenchRun() {
 }
 #endif
 
+// T-Deck 30.11: zadanie dekodera konczy sie samo przy wyjsciu z WIDMO/ISM (stos 11,5 KB RAM wewnetrznej wracal tylko po
+// restarcie - przy stronie WWW brakowalo go silnikowi Radio70). vTaskDelete z zewnatrz moglby trafic w dekodowanie
+// (zajety rtlMux / niezwolniona paczka) - dlatego flaga + pusty wpis na poczatek kolejki.
+static volatile bool rtlQuit = false;
+
+void rtlTaskStop() {
+  if (!rtl_433_DecoderHandle || !rtl_433_Queue) return;
+  rtlQuit = true;
+  pulse_data_t* nul = nullptr;
+  xQueueSendToFront(rtl_433_Queue, &nul, pdMS_TO_TICKS(100));
+  for (int i = 0; i < 300 && rtl_433_DecoderHandle; i++) vTaskDelay(pdMS_TO_TICKS(10));   // paczka najwyzej ~2 s
+  if (rtl_433_DecoderHandle) return;                  // nie zdazylo - zostaje (nastepny rtlSetup go nie zdubluje)
+  pulse_data_t* pending = nullptr;                    // paczki, ktore czekaly - juz nieaktualne
+  while (xQueueReceive(rtl_433_Queue, &pending, 0) == pdTRUE) {
+    if (pending) free(pending);
+  }
+}
+
 void rtl_433_DecoderTask(void* pvParameters) {
   pulse_data_t* rtl_pulses = nullptr;
   for (;;) {
+    if (rtlQuit) break;                               // T-Deck 30.11
     // logprintfLn(LOG_DEBUG, "rtl_433_DecoderTask awaiting signal");
 #ifdef DEV_DIAG
     if (rtlBenchReq) {
@@ -705,6 +724,7 @@ void rtl_433_DecoderTask(void* pvParameters) {
     const BaseType_t got = xQueueReceive(rtl_433_Queue, &rtl_pulses, qto);
     rtlTWaitUs = rtlTWaitUs + (micros() - tq0);
     if (got != pdTRUE || !rtl_pulses) {
+      if (rtlQuit) break;                             // T-Deck 30.11: pusty wpis od rtlTaskStop
       continue;
     }
     // logprintfLn(LOG_DEBUG, "rtl_433_DecoderTask signal received");
@@ -850,6 +870,9 @@ void rtl_433_DecoderTask(void* pvParameters) {
                 uxTaskGetStackHighWaterMark(NULL));
 #endif
   }
+  rtlQuit = false;                                    // T-Deck 30.11: koniec na zyczenie rtlTaskStop
+  rtl_433_DecoderHandle = nullptr;
+  vTaskDelete(nullptr);
 }
 
 // T-Deck (SP9TKN 15.11): wolne miejsca w kolejce dekodera - nadawca czeka zamiast gubic paczki

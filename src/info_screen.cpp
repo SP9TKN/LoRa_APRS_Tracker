@@ -75,7 +75,7 @@ namespace INFO_Screen {
         " H/J kontrast mapy (co 5%)  T tryb dzienny/nocny",
         " K czysc moje dane (pyta)  Q wyjscie",
         " R TRASY (przejazdy, KML, nagrywanie, odtwarzanie)",
-        " V NAWIGACJA (mapa za mna, P polnoc / kierunek)",
+        "  w TRASACH: O odtworz trase, V nawigacja po niej",
         "LIS (WIDMO > miernik > M): kratki = najmocniejszy",
         " sygnal, skala co 10 dB; K kasuje. Srodek = Ty.",
         "SONDA (WIDMO > sonda > M): balon i jej lot.",
@@ -309,8 +309,8 @@ namespace INFO_Screen {
     };
 
     const char* const T_NAV[] = {              // 29.11
-        "NAWIGACJA 2D: mapa za mna (V na mapie) albo za",
-        " odtwarzana trasa (TRASY -> O). U gory: predkosc,",
+        "NAWIGACJA 2D po zapisanej trasie (TRASY -> V) albo",
+        " odtwarzanie trasy (TRASY -> O). U gory: predkosc,",
         " godzina, kurs, wysokosc; na dole dystans i czas.",
         "P = POLNOC U GORY albo ADAPTACYJNA: mapa obraca sie",
         " za kierunkiem jazdy (od 5 km/h, plynnie), na",
@@ -324,7 +324,7 @@ namespace INFO_Screen {
         " (x1..x200), A/D 1 min wstecz/dalej. Godzina, data i",
         " predkosc u gory = z punktu trasy. Przejechana czesc",
         " w kolorach predkosci, reszta przygaszona.",
-        "Moj slad GPS (limonka) w nawigacji na zywo.",
+        "Moj slad GPS (limonka) w nawigacji po trasie.",
     };
 
     const char* const T_APRS2[] = {            // 21.11

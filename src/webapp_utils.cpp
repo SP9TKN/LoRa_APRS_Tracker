@@ -84,6 +84,7 @@ extern int                  menuDisplay;
 extern bool                 displayState;
 extern uint32_t             displayTime;
 uint32_t displayFramePushes();              // display.cpp: licznik wyslan obrazu na TFT
+extern volatile int g_wifiDynRx, g_wifiBaWin;   // 30.11: wifi_init_wrap.cpp - bufory RX WiFi naprawde ustawione
 
 namespace WEBAPP_Utils {
 
@@ -117,6 +118,31 @@ namespace WEBAPP_Utils {
         String          batTxt;
         uint32_t        statFrames = 0, statBytes = 0, statRaw = 0, statDrop = 0, statIn = 0;
         uint32_t        pushSeen    = 0xFFFFFFFF;       // licznik odswiezen ekranu przy ostatnim porownaniu
+        // 30.11 (uzytkownik: "w trybie radio 70 panel www nie dzialal"): silnik radia (Radio70 / Radio 2m / SSTV / APRS 2m)
+        // + WiFi strony zjadaly RAM zdolny do DMA (bufory WiFi); "wolny RAM wewnetrzny" liczy tez pamiec RTC (8 KB, bez DMA),
+        // wiec przy ~8 KB "wolnego" DMA bylo ~0 -> stos sieci martwy (zadnej odpowiedzi, nawet ARP) mimo "polaczony",
+        // a wylaczenie takiego WiFi = Guru Meditation w ieee80211_output_do. Straznik liczy RAM DMA; bez restartu WiFi.
+        const size_t    RAM_SEND    = 6000;             // ponizej (DMA): zadnych wysylek z petli (obraz, pasek, INFO, stan);
+                                                        // dane obrazu i kopie wiadomosci w PSRAM - wysylka bierze malo
+        const size_t    RAM_CRASH   = 2048;             // ponizej (DMA): stos sieci podejrzany (tylko diagnostyka)
+        bool            netSuspect  = false;
+        size_t          minSeen     = 0;
+        size_t          statRamMin  = 0xFFFFFFFF;        // najmniej RAM DMA przy wlaczonej stronie
+
+        size_t dmaFree() { return heap_caps_get_free_size(MALLOC_CAP_DMA); }
+
+        // 30.11 (pomiar w Radio70: zaladowanie strony -> RAM DMA min 9 KB, /trasy 3 KB, drugi podglad 1,9 KB): przydzialy
+        // serwera WWW (zapytania, naglowki, odpowiedzi, kopie wiadomosci) ponizej progu malloc szly do RAM wewnetrznej.
+        // Przy silniku radia prog 256 B - serwer w PSRAM; poza nim 4096 jak dotad (GLOS i reszta bez zmian szybkosci).
+        int             mallocLimit = 4096;
+
+        void limitSet(int v) {
+            #if defined(BOARD_HAS_PSRAM) && defined(TTGO_T_DECK_PLUS)
+                heap_caps_malloc_extmem_enable(v);
+            #endif
+            mallocLimit = v;
+        }
+        bool ramOk() { return dmaFree() >= RAM_SEND; }
 
         // ---------- siec domowa (AP+STA): zapisane sieci (Analizator WiFi / Satelity, NVS "wifibt") - strona tez w LAN
         TaskHandle_t    staTask     = nullptr;
@@ -392,14 +418,14 @@ namespace WEBAPP_Utils {
         AsyncWebSocket::SendStatus sendBin(const uint8_t* p, size_t n) {
             heap_caps_malloc_extmem_enable(32);
             const AsyncWebSocket::SendStatus st = ws.binaryAll(p, n);
-            heap_caps_malloc_extmem_enable(4096);
+            heap_caps_malloc_extmem_enable(mallocLimit);
             return st;
         }
 
         AsyncWebSocket::SendStatus sendTxt(const String& m) {
             heap_caps_malloc_extmem_enable(32);
             const AsyncWebSocket::SendStatus st = ws.textAll(m);
-            heap_caps_malloc_extmem_enable(4096);
+            heap_caps_malloc_extmem_enable(mallocLimit);
             return st;
         }
 
@@ -435,7 +461,7 @@ namespace WEBAPP_Utils {
             if (!fb || !shadow) return;
             const uint32_t gp = displayFramePushes();
             if (!needFull && gp == pushSeen) return;                              // ekran nie byl odswiezany: bez porownania
-            if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 10000) return;     // malo RAM: obraz poczeka
+            if (!ramOk()) return;                                                 // malo RAM: obraz poczeka
             if (!ws.availableForWriteAll()) return;                               // podglad jeszcze nie odebral
             bool rest = false;                                                    // zostalo cos na nastepny cykl
             if (needFull) {
@@ -581,6 +607,10 @@ namespace WEBAPP_Utils {
             return false;
         }
         const uint32_t h0 = ESP.getFreeHeap();
+        // 30.11: prog malloc() -> PSRAM 4 KB juz przy starcie WiFi (jak po kazdej wysylce - sendBin/sendTxt). Przy progu
+        // ze startu programu (100 KB) pierwsze wlaczenie strony bralo 57 KB RAM wewnetrznej (33 KB zostawalo po wylaczeniu),
+        // potem silnik radia (Radio70 / APRS 2m / SSTV) nie mial zapasu.
+        limitSet(4096);
         WiFi.persistent(false);                 // bez zapisu do NVS WiFi (flash)
         if (!WiFi.mode(WIFI_MODE_APSTA)) {      // AP (zawsze) + STA (siec domowa, jesli zapisana i w zasiegu)
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "WWW", "WiFi nie wystartowal");
@@ -613,6 +643,8 @@ namespace WEBAPP_Utils {
         hintGenSent = 0xFFFFFFFF;
         staState = 0;
         staTryMs = millis();
+        netSuspect = false;                     // 30.11: straznik RAM od tego miejsca (WiFi juz zajelo swoje)
+        minSeen  = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA);
         on       = true;
         if (!staTask && xTaskCreatePinnedToCore(staJob, "wwwsta", 6144, nullptr, 1, &staTask, 1) != pdPASS) {
             staTask = nullptr;                  // bez sieci domowej - sam AP
@@ -632,6 +664,7 @@ namespace WEBAPP_Utils {
         WiFi.disconnect(true);
         WiFi.softAPdisconnect(true);
         WiFi.mode(WIFI_OFF);
+        limitSet(4096);                         // 30.11: jak po kazdej wysylce (bez progu 256 z silnika radia)
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "WWW", "stop, RAM %u", (unsigned)ESP.getFreeHeap());
     }
 
@@ -686,6 +719,19 @@ namespace WEBAPP_Utils {
         }
         if (!on) return;
         const uint32_t now = millis();
+        {                                       // 30.11: straznik RAM DMA (opis przy RAM_CRASH)
+            const size_t fr = dmaFree();
+            const size_t mf = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA);
+            if (fr < statRamMin) statRamMin = fr;
+            if (mf < minSeen) {                 // nowe minimum od startu (spadek miedzy obiegami petli)
+                minSeen = mf;
+                if (mf < statRamMin) statRamMin = mf;
+                if (mf < RAM_CRASH) netSuspect = true;
+            }
+            if (fr < RAM_CRASH) netSuspect = true;
+            const int lim = r70Busy() ? 256 : 4096;     // 30.11: opis przy mallocLimit
+            if (lim != mallocLimit) limitSet(lim);
+        }
         handleInput();
         #ifdef HAS_SSTV
             SSTV_Utils::webPoll();              // strona uzyla karty SD: stan ekranu od nowa
@@ -726,7 +772,7 @@ namespace WEBAPP_Utils {
         tickMs = now;
         const bool all = needAll;
         stream();
-        if (ws.availableForWriteAll()) {
+        if (ws.availableForWriteAll() && ramOk()) {     // 30.11: tekst tez dopiero przy zapasie RAM
             const uint32_t g = TFTCANVAS_Utils::hintGen();
             if (all || g != hintGenSent || now - stanMs > 1000) {
                 hintGenSent = g;
@@ -869,14 +915,28 @@ namespace WEBAPP_Utils {
     }
 
     String diag() {
-        char b[300];
+        char b[420];
         snprintf(b, sizeof(b), "#WWW on=%d ssid=%s klienci=%d stacje_wifi=%d sta=%d lan=%s kanal=%d kawalki=%lu bajty=%lu surowe=%lu "
-                 "pominiete=%lu wejscia=%lu heap=%u blok=%u",
+                 "pominiete=%lu wejscia=%lu heap=%u blok=%u dma=%u dma_blok=%u dma_min_www=%u dma_min=%u podejrzany=%d zadania=%u",
                  on ? 1 : 0, apName.c_str(), clients(), on ? (int)WiFi.softAPgetStationNum() : 0, staState, lanIP().c_str(),
                  on ? (int)WiFi.channel() : 0, (unsigned long)statFrames, (unsigned long)statBytes, (unsigned long)statRaw,
                  (unsigned long)statDrop, (unsigned long)statIn, (unsigned)ESP.getFreeHeap(),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-        return String(b);
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)dmaFree(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+                 (unsigned)(statRamMin == (size_t)0xFFFFFFFF ? 0 : statRamMin),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA), netSuspect ? 1 : 0, (unsigned)uxTaskGetNumberOfTasks());
+        String o(b);
+        o += " wifi_rx=" + String((int)g_wifiDynRx) + " ba_win=" + String((int)g_wifiBaWin);
+        // 30.11: ktore znane zadania istnieja (tez skasowane, czekajace na sprzatniecie przez IDLE)
+        static const char* const NAMES[] = {"ism", "ismsave", "ton", "tonwb", "r70", "r70nr", "r70mic", "glos", "gra_dzw", "a2save",
+                                            "stsave", "meshsave", "sygnal", "wwwsta", "wwwup", "async_tcp", "npr", "nprfr", "nprfs",
+                                            "nprfu", "nprtx", "nprtxp", "tle", "testbt", "testwifi", "ble", "ll", "mesh_adv",
+                                            "nimble_host", "uart_rx", "btController", "BTC_TASK", "BTU_TASK", "hciT", "wifi",
+                                            "tiT", "sys_evt", "arduino_events", "esp_timer", "Tmr Svc", "loopTask", "IDLE",
+                                            "ipc0", "ipc1", "pthread"};
+        o += " lista=";
+        for (const char* n : NAMES) if (xTaskGetHandle(n)) { o += n; o += ','; }
+        return o;
     }
 
 }

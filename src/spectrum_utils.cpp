@@ -5304,6 +5304,10 @@ namespace SPECTRUM_Utils {
         toneHz   = 0;
         active   = false;
         if (rtlReady) _setRawPulsesCallback(nullptr);      // 15.11: dekoder ISM nieaktywny
+        if (rtlReady) {                         // 30.11: zadanie dekoderow (stos 11,5 KB RAM wewnetrznej) konczy sie;
+            rtlTaskStop();                      // dekodery zostaja zarejestrowane, przy nastepnym ISM tylko nowe zadanie
+            rtlReady = false;
+        }
         radioOk  = false;
         detOn    = false;
         radio.standby();
