@@ -17,6 +17,7 @@
  */
 
 #include <APRSPacketLib.h>
+#include "tocall.h"                 // 08.12: TOCALL APZTKN (T-Deck)
 #include <Arduino.h>
 #include <vector>
 #include "telemetry_utils.h"
@@ -91,21 +92,21 @@ namespace TELEMETRY_Utils {
 
     void sendEquationCoefficients() {
         String equationPacket = "EQNS." + joinWithCommas(getEquationCoefficients());
-        String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->callsign, equationPacket);
+        String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, APRS_TOCALL, Config.path, currentBeacon->callsign, equationPacket);
         displayShow("<<< TX >>>", "Pakiet telemetrii:", "Wspolczynniki rownan", 100);
         LoRa_Utils::sendNewPacket(tempPacket);
     }
 
     void sendUnitLabels() {
         String unitPacket = "UNIT." + joinWithCommas(getUnitLabels());
-        String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->callsign, unitPacket);
+        String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, APRS_TOCALL, Config.path, currentBeacon->callsign, unitPacket);
         displayShow("<<< TX >>>", "Pakiet telemetrii:", "Jednostka/etykieta", 100);
         LoRa_Utils::sendNewPacket(tempPacket);
     }
 
     void sendParameterNames() {
         String parameterPacket = "PARM." + joinWithCommas(getParameterNames());
-        String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->callsign, parameterPacket);
+        String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, APRS_TOCALL, Config.path, currentBeacon->callsign, parameterPacket);
         displayShow("<<< TX >>>", "Pakiet telemetrii:", "Nazwa parametru",100);
         LoRa_Utils::sendNewPacket(tempPacket);
     }

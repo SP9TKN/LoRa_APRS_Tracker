@@ -14,6 +14,13 @@ a dozen modes, touch and trackball support, and a mobile-friendly web panel. Ori
 
 <p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus running this firmware"></p>
 
+## New in v2026-12-08
+
+- **Experimental TOCALL `APZTKN`:** every APRS packet of this firmware (position, status, messages, telemetry, SOS,
+  voice) is sent to `APZTKN` instead of `APLRT1` of the original CA2RXU tracker, so APRS device statistics
+  (e.g. aprs.fi) do not count this modified firmware as the original tracker. `APZ…` is the experimental range;
+  other boards built from this code keep `APLRT1`.
+
 ## New in v2026-12-05
 
 ![Routes and GPX in the web panel](docs/screenshots/34_web_gpx.jpg)

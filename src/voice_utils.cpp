@@ -7,6 +7,7 @@
  */
 
 #include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
+#include "tocall.h"                 // 08.12: TOCALL APZTKN (T-Deck)
 #include <esp_heap_caps.h>
 #include "info_screen.h"           // 14.11: strona INFO (klawisz I)
 #include <Preferences.h>     // poza #ifdef: wyszukiwarka bibliotek PlatformIO nie widzi makr z board_pinout.h
@@ -283,7 +284,7 @@ namespace VOICE_Utils {
     }
 
     String aprsHeader(bool digi) {
-        return myCall() + ">APLRT1," + (digi ? "WIDE1-1,RFONLY" : "RFONLY") + ":";
+        return myCall() + ">" APRS_TOCALL "," + (digi ? "WIDE1-1,RFONLY" : "RFONLY") + ":";
     }
 
     uint16_t framesInMsg(const FileHdr& h) {

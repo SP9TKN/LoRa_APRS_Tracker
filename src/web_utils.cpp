@@ -17,6 +17,7 @@
  */
 
 #include <ArduinoJson.h>
+#include "tocall.h"                 // 08.12: TOCALL APZTKN (T-Deck)
 #include "configuration.h"
 #include "board_pinout.h"
 #include "lora_utils.h"
@@ -349,7 +350,7 @@ namespace WEB_Utils {
         if (!beaconRequest) return;
         beaconRequest = false;
         Beacon& b = Config.beacons[myBeaconsIndex];
-        String packet = APRSPacketLib::generateBase91GPSBeaconPacket(b.callsign, "APLRT1", Config.path, b.overlay,
+        String packet = APRSPacketLib::generateBase91GPSBeaconPacket(b.callsign, APRS_TOCALL, Config.path, b.overlay,
                             APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(), gps.location.lng(), gps.course.deg(), gps.speed.knots(),
                                                                b.symbol, Config.sendAltitude, gps.altitude.feet(), false));
         packet += b.comment;

@@ -602,6 +602,8 @@ GPS nie jest usypiany przez program (chyba że w panelu WWW, dział Beacony, wł
  - Interfejs po polsku; menu główne jak w CA2RXU: 1.Wiadomości, 2.Konfiguracja, 3.Raporty,
      4.Stacje, 5.Winlink/Poczta, 6.Dodatki; na ekranie głównym m.in. „CZEKAM NA GPS”,
      „OSTATNI Rx”, „Bateria”. Polskie litery są pisane bez ogonków (czcionka ich nie ma).
+ - Ramki APRS idą na adres (TOCALL) APZTKN zamiast APLRT1 – pula eksperymentalna, żeby statystyki
+     urządzeń w sieci APRS nie liczyły przeróbki jako oryginalnego trackera CA2RXU.
  - Ekran główny: liczba satelitów ze wszystkich systemów (wcześniej najwyżej 12; znak za nią
      + / - / X = dokładność HDOP); z GPS w trzecim wierszu na stałe lokator i profil LoRa
      (współrzędne są wyżej); w ruchu kurs w stopniach ze strzałką.

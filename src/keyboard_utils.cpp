@@ -17,6 +17,7 @@
  */
 
 #include "fs_check.h"                     // 23.11: zapis pliku z kontrola rozmiaru (SPIFFS ucina koncowke)
+#include "tocall.h"                 // 08.12: TOCALL APZTKN (T-Deck)
 #include <WiFi.h>                   // 21.11: WiFi.getMode() - analizator nie wchodzi, gdy Satelity pobieraja TLE
 #include <APRSPacketLib.h>
 #include <vector>
@@ -801,7 +802,7 @@ namespace KEYBOARD_Utils {
             menuDisplay = 2400;
         } else if (menuDisplay == 241) {            // status: nadaj teraz
             if (currentBeacon->status.length()) {
-                LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->status));
+                LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, APRS_TOCALL, Config.path, currentBeacon->status));
                 displayShow("  STATUS", "", "  Status wyslany", 1000);
             } else {
                 displayShow("  STATUS", "", "  Brak statusu", 1500);
@@ -1532,7 +1533,7 @@ namespace KEYBOARD_Utils {
                 currentBeacon->status = messageText;
                 Config.writeFile();
                 if (messageText.length()) {
-                    LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, messageText));
+                    LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, APRS_TOCALL, Config.path, messageText));
                     displayShow("  STATUS", "", "  Zapisany i wyslany", 1000);
                 } else {
                     displayShow("  STATUS", "", "  Status wyczyszczony", 1000);
@@ -1553,7 +1554,7 @@ namespace KEYBOARD_Utils {
                 }
                 messageText.trim();
                 if (messageText.length() > 67) messageText = messageText.substring(0, 67);
-                String packet = APRSPacketLib::generateBase91GPSBeaconPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->overlay, APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(),gps.location.lng(), gps.course.deg(), gps.speed.knots(), currentBeacon->symbol, Config.sendAltitude, gps.altitude.feet(), sendStandingUpdate));
+                String packet = APRSPacketLib::generateBase91GPSBeaconPacket(currentBeacon->callsign, APRS_TOCALL, Config.path, currentBeacon->overlay, APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(),gps.location.lng(), gps.course.deg(), gps.speed.knots(), currentBeacon->symbol, Config.sendAltitude, gps.altitude.feet(), sendStandingUpdate));
                 packet += messageText;
                 displayShow("<<< TX >>>", "", packet,100);
                 LoRa_Utils::sendNewPacket(packet);

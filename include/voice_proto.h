@@ -2,7 +2,7 @@
  * SP9TKN 2026, This file is part of LoRa APRS Tracker (GPL-3.0-or-later).
  *
  * Pakiet to zwykly tekst APRS (digi LoRa APRS przekazuja go po sciezce, bez zagladania w tresc):
- *   SP9TKN-6>APLRT1,WIDE1-1,RFONLY:{VC<tryb><id:2><czesc><z ilu><ramek/czesc><adresat>|<dane base91>
+ *   SP9TKN-6>APZTKN,WIDE1-1,RFONLY:{VC<tryb><id:2><czesc><z ilu><ramek/czesc><adresat>|<dane base91>
  *   {VC        - APRS "user-defined": V = wiadomosc glosowa, C = Codec2
  *   tryb       - '7' = Codec2 700C, '3' = 1300, '6' = 1600, '2' = 2400, '4' = 3200
  *   id         - numer wiadomosci, 2 znaki base91 (0..8280)

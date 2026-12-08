@@ -13,6 +13,13 @@ polski interfejs, obsługa dotyku i kulki oraz panel WWW po polsku. Oryginalny o
 
 <p align="center"><img src="docs/photos/tdeck_plus_1.jpg" width="360" alt="LILYGO T-Deck Plus z tym programem"></p>
 
+## Nowości w wydaniu v2026-12-08
+
+- **Eksperymentalny TOCALL `APZTKN`:** wszystkie ramki APRS tego firmware'u (pozycja, status, wiadomości, telemetria,
+  SOS, głos) idą na adres `APZTKN` zamiast `APLRT1` oryginalnego trackera CA2RXU, więc statystyki urządzeń w sieci
+  APRS (np. aprs.fi) nie liczą tej przeróbki jako oryginalnego trackera. `APZ…` to pula eksperymentalna; inne płytki
+  budowane z tego kodu zostają przy `APLRT1`.
+
 ## Nowości w wydaniu v2026-12-05
 
 ![Trasy i GPX w panelu WWW](docs/screenshots/34_web_gpx.jpg)

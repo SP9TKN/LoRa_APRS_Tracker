@@ -17,6 +17,7 @@
  */
 
 #include <APRSPacketLib.h>
+#include "tocall.h"                 // 08.12: TOCALL APZTKN (T-Deck)
 #include <logger.h>
 #include <Wire.h>
 #include "configuration.h"
@@ -183,7 +184,7 @@ namespace Utils {
                 uint32_t statusTx = currentTime - statusTime;
                 lastTx = currentTime - lastTxTime;
                 if (statusTx > 10 * 60 * 1000 && lastTx > 10 * 1000) {
-                    LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->status));
+                    LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, APRS_TOCALL, Config.path, currentBeacon->status));
                     statusUpdate = false;
                 }
             }
@@ -200,7 +201,7 @@ namespace Utils {
         if (!sosActive) {
             if (sosWas) {
                 sosWas = false;
-                LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, "SOS cancelled"));
+                LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, APRS_TOCALL, Config.path, "SOS cancelled"));
                 logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "SOS", "%s", "SOS cancelled");
             }
             return;
@@ -214,7 +215,7 @@ namespace Utils {
                                                                        gps.speed.knots(), gps.altitude.meters());
             LoRa_Utils::sendNewPacket(packet + " SOS EMERGENCY");
         } else {
-            LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, "APLRT1", Config.path, "EMERGENCY SOS - no GPS fix"));
+            LoRa_Utils::sendNewPacket(APRSPacketLib::generateStatusPacket(currentBeacon->callsign, APRS_TOCALL, Config.path, "EMERGENCY SOS - no GPS fix"));
         }
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "SOS", "%s", "SOS beacon sent");
     }
